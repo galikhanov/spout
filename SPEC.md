@@ -7,26 +7,29 @@ v1 is the CLI only. A macOS app (hotkey, floating panel, terminal surface) will 
 ## Example
 
 ```
-gh/repos  ──fzf──▶  gh/prs owner/repo  ──fzf──▶  spout/open https://github.com/…/pull/12
-(start)                                             (built-in, final)
+demo  ──fzf──▶  demo-colors  ──fzf──▶  spout/show "You picked green."
+(start)                                (built-in, final)
 ```
 
-`~/.config/spout/commands/gh/repos.sh`
+`~/.config/spout/commands/demo.sh`
 
 ```sh
 #!/bin/sh
 # @spout.start
-# @spout.title GitHub repos
-gh repo list --limit 100 --json nameWithOwner,description --jq '.[] |
-  "gh/prs\t\(.nameWithOwner)  \u001b[2m\(.description // "" | gsub("[\t\n]"; " "))\u001b[0m\t\(.nameWithOwner)"'
+# @spout.title Demo
+printf 'spout/show\tShow a message\tHello from Spout!\\nThis is the second line.\n'
+printf 'spout/copy\tCopy "hello" to the clipboard\thello\n'
+printf 'demo-colors\tPick a color\n'
+printf 'does-not-exist\tRun a missing command\n'
 ```
 
-`~/.config/spout/commands/gh/prs.sh`
+`~/.config/spout/commands/demo-colors.sh`
 
 ```sh
 #!/bin/sh
-gh pr list --repo "$1" --json number,title,url --jq '.[] |
-  "spout/open\t#\(.number) \(.title | gsub("[\t\n]"; " "))\t\(.url)"'
+for c in red green blue; do
+  printf 'spout/show\t%s\tYou picked %s.\n' "$c" "$c"
+done
 ```
 
 `~/.config/spout/commands/apps.sh`

@@ -6,58 +6,56 @@ import (
 )
 
 func TestParseLine(t *testing.T) {
+	specs := []ItemSpec{
+		{Command: "spout/open", Fields: []string{"title"}},
+		{Command: "o/proc", Fields: []string{"title", "subtitle", "keywords", "accessories"}},
+		{Command: "spout/detail", Fields: []string{"title"}},
+	}
 	tests := []struct {
-		line string
-		want Item
-		ok   bool
+		line       string
+		want       Item
+		undeclared string
+		ok         bool
 	}{
-		{"spout/open\tSafari\t/Applications/Safari.app", Item{"spout/open", "Safari", []string{"/Applications/Safari.app"}}, true},
-		{"gh/prs\t\towner/repo", Item{"gh/prs", "", []string{"owner/repo"}}, true},
-		{"spout/show\tmsg\tline one\\nline two\\ttab\\\\n", Item{"spout/show", "msg", []string{"line one\nline two\ttab\\n"}}, true},
-		{"cmd\tonly display", Item{"cmd", "only display", nil}, true},
-		{"no tabs here", Item{}, false},
-		{"\tdisplay\targ", Item{}, false},
+		{"spout/open\tSafari\t/Applications/Safari.app", Item{Command: "spout/open", Title: "Safari", Args: []string{"/Applications/Safari.app"}}, "", true},
+		{"o/proc\tsleep\tpid 1\t1\t0% CPU\t1\tsleep", Item{Command: "o/proc", Title: "sleep", Subtitle: "pid 1", Keywords: "1", Accessories: "0% CPU", Args: []string{"1", "sleep"}}, "", true},
+		{"o/proc\tsleep\t\t\t", Item{Command: "o/proc", Title: "sleep"}, "", true},
+		{"spout/detail\tmsg\tline one\\nline two\\ttab\\\\n", Item{Command: "spout/detail", Title: "msg", Args: []string{"line one\nline two\ttab\\n"}}, "", true},
+		{"spout/open\t\x1b[2mdim\x1b[0m two\\nlines", Item{Command: "spout/open", Title: "dim two lines"}, "", true},
+		{"o/proc\tsleep\tpid 1", Item{}, "", false},
+		{"spout/open\t\t/x", Item{}, "", false},
+		{"o/other\tx", Item{}, "o/other", false},
+		{"no tabs here", Item{}, "", false},
+		{"\ttitle\targ", Item{}, "", false},
 	}
 	for _, tt := range tests {
-		got, ok := ParseLine(tt.line)
-		if ok != tt.ok || !reflect.DeepEqual(got, tt.want) {
-			t.Errorf("ParseLine(%q) = %#v, %v; want %#v, %v", tt.line, got, ok, tt.want, tt.ok)
+		got, undeclared, ok := parseLine(tt.line, specs)
+		if ok != tt.ok || undeclared != tt.undeclared || !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("parseLine(%q) = %#v, %q, %v; want %#v, %q, %v", tt.line, got, undeclared, ok, tt.want, tt.undeclared, tt.ok)
 		}
 	}
 }
 
 func TestParseOutput(t *testing.T) {
-	items, invalid := ParseOutput("a\tA\r\n\n  \nb\tB\tx\nSwitched to branch main\n")
-	if len(items) != 2 || items[0].Command != "a" || items[1].Args[0] != "x" {
+	specs := []ItemSpec{{Command: "a/a", Fields: []string{"title"}}}
+	items, invalid, undeclared := parseOutput("a/a\tA\r\n\n  \na/a\tB\tx\nb/b\tB\nb/b\tC\nSwitched to branch main\n", specs)
+	if len(items) != 2 || items[0].Command != "a/a" || items[1].Args[0] != "x" {
 		t.Errorf("items = %#v", items)
 	}
 	if !reflect.DeepEqual(invalid, []string{"Switched to branch main"}) {
 		t.Errorf("invalid = %#v", invalid)
 	}
-}
-
-func TestLabel(t *testing.T) {
-	tests := []struct {
-		item Item
-		want string
-	}{
-		{Item{"c", "Shown", []string{"arg"}}, "Shown"},
-		{Item{"c", "", []string{"arg"}}, "arg"},
-		{Item{"c", "", nil}, "c"},
-		{Item{"c", "two\nlines\tand tab", nil}, "two lines and tab"},
-	}
-	for _, tt := range tests {
-		if got := tt.item.Label(); got != tt.want {
-			t.Errorf("%#v.Label() = %q; want %q", tt.item, got, tt.want)
-		}
+	if !reflect.DeepEqual(undeclared, []string{"b/b"}) {
+		t.Errorf("undeclared = %#v", undeclared)
 	}
 }
 
-func TestLineRoundTrip(t *testing.T) {
-	in := Item{Command: "a/b", Display: "x\ty", Args: []string{`back\slash`, "two\nlines", ""}}
-	out, ok := ParseLine(in.Line())
-	if !ok || out.Command != in.Command || out.Display != in.Display || len(out.Args) != 3 ||
-		out.Args[0] != in.Args[0] || out.Args[1] != in.Args[1] || out.Args[2] != "" {
-		t.Errorf("round trip: %#v", out)
+func TestSameAs(t *testing.T) {
+	a := Item{Command: "o/kill", Title: "Quit", Args: []string{"1", "TERM"}}
+	if !a.SameAs(Item{Command: "o/kill", Title: "Other title", Args: []string{"1", "TERM"}}) {
+		t.Error("titles should not matter")
+	}
+	if a.SameAs(Item{Command: "o/kill", Args: []string{"2", "TERM"}}) || a.SameAs(Item{Command: "o/other", Args: a.Args}) {
+		t.Error("command and args should matter")
 	}
 }

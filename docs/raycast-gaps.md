@@ -1,6 +1,6 @@
 # Gaps found by recreating Raycast features
 
-Three popular Raycast features were rebuilt as Spout commands in `examples/commands/example/`:
+Three popular Raycast features were rebuilt as Spout commands in `examples/commands/example/`. This was written while Spout still used fzf, so it uses the command and header names of that time (`spout/copy`, `spout/show`, `spout/confirm`, `@spout.items`, `@spout.menu`). The gaps that needed a custom picker are resolved in [custom-picker.md](custom-picker.md).
 
 | Plugin | Raycast original | Chain |
 |---|---|---|

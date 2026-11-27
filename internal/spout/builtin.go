@@ -9,38 +9,44 @@ import (
 	"strings"
 )
 
-// ConfirmCommand asks before running another command. Its arguments are that
-// command's name and arguments.
-const ConfirmCommand = "spout/confirm"
+// Built-in commands, owned by the reserved spout owner.
+const (
+	OpenCommand = "spout/open"
+	CopyCommand = "spout/copy-to-clipboard"
+	// DetailCommand shows its arguments, one per line, in a Detail.
+	DetailCommand = "spout/detail"
+	// ConfirmAlertCommand asks before running another command. Its arguments
+	// are that command's name and arguments.
+	ConfirmAlertCommand = "spout/confirm-alert"
+)
 
-// builtins are the commands of the reserved spout owner.
-var builtins = map[string]bool{"spout/open": true, "spout/copy": true, "spout/show": true, ConfirmCommand: true}
+var builtins = map[string]bool{OpenCommand: true, CopyCommand: true, DetailCommand: true, ConfirmAlertCommand: true}
 
 func runBuiltin(name string, args []string) Outcome {
 	switch name {
-	case "spout/open":
+	case OpenCommand:
 		if len(args) == 0 || args[0] == "" {
-			return failure("spout/open needs a target argument")
+			return failure("%s needs a target argument", name)
 		}
 		if err := openTarget(args[0]); err != nil {
-			return failure("spout/open %s: %v", args[0], err)
+			return failure("%s %s: %v", name, args[0], err)
 		}
 		return Outcome{Kind: Finish, Then: Hide}
-	case "spout/copy":
+	case CopyCommand:
 		if len(args) == 0 {
-			return failure("spout/copy needs a text argument")
+			return failure("%s needs a text argument", name)
 		}
 		if err := copyText(args[0]); err != nil {
-			return failure("spout/copy: %v", err)
+			return failure("%s: %v", name, err)
 		}
 		return Outcome{Kind: Finish, Then: Hide, Message: "Copied to the clipboard"}
-	case ConfirmCommand:
+	case ConfirmAlertCommand:
 		if len(args) == 0 || args[0] == "" {
-			return failure("spout/confirm needs the command to run as its first argument")
+			return failure("%s needs the command to run as its first argument", name)
 		}
-		return Outcome{Kind: ShowItems, Items: []Item{{Command: args[0], Display: "Yes, continue", Args: args[1:]}}}
-	case "spout/show":
-		return Outcome{Kind: ShowText, Text: strings.Join(args, "\n")}
+		return Outcome{Kind: ShowAlert, Confirm: Item{Command: args[0], Args: args[1:]}}
+	case DetailCommand:
+		return Outcome{Kind: ShowDetail, Text: strings.Join(args, "\n")}
 	}
 	return failure("no built-in command %s", name)
 }

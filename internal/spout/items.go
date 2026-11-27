@@ -1,72 +1,121 @@
 package spout
 
-import "strings"
+import (
+	"slices"
+	"strings"
+
+	"github.com/charmbracelet/x/ansi"
+)
 
 // Item is one line of command output: the command to run when it is picked,
-// the text to show, and the arguments to pass.
+// the fields to show and match, and the arguments to pass.
 type Item struct {
+	Command     string
+	Title       string
+	Subtitle    string
+	Keywords    string
+	Accessories string
+	Args        []string
+}
+
+// SameAs reports whether it and o run the same command with the same
+// arguments, which is how an Item is found again after its List re-runs.
+func (it Item) SameAs(o Item) bool {
+	return it.Command == o.Command && slices.Equal(it.Args, o.Args)
+}
+
+// Fields an @spout.item declaration may list.
+const (
+	FieldTitle       = "title"
+	FieldSubtitle    = "subtitle"
+	FieldKeywords    = "keywords"
+	FieldAccessories = "accessories"
+)
+
+var knownFields = []string{FieldTitle, FieldSubtitle, FieldKeywords, FieldAccessories}
+
+// ItemSpec is one @spout.item declaration: the command an Item names and the
+// fields that follow it, in column order.
+type ItemSpec struct {
 	Command string
-	Display string
-	Args    []string
+	Fields  []string
 }
 
-var labelSanitizer = strings.NewReplacer("\t", " ", "\n", " ", "\r", " ")
-
-// Label is the single-line text shown in the picker.
-func (it Item) Label() string {
-	label := it.Display
-	if label == "" && len(it.Args) > 0 {
-		label = it.Args[0]
-	}
-	if label == "" {
-		label = it.Command
-	}
-	return labelSanitizer.Replace(label)
+// String formats the spec the way it is written in a header.
+func (s ItemSpec) String() string {
+	return strings.Join(append([]string{s.Command}, s.Fields...), " ")
 }
 
-// ParseLine parses `command<TAB>display<TAB>arg1…`. It reports false when the
-// line has no command or no display field.
-func ParseLine(line string) (Item, bool) {
-	fields := strings.Split(line, "\t")
-	if len(fields) < 2 || fields[0] == "" {
-		return Item{}, false
-	}
-	it := Item{Command: Decode(fields[0]), Display: Decode(fields[1])}
-	for _, f := range fields[2:] {
-		it.Args = append(it.Args, Decode(f))
-	}
-	return it, true
+var fieldSanitizer = strings.NewReplacer("\t", " ", "\n", " ", "\r", " ")
+
+// plainField turns a decoded column into text that fits on one line.
+func plainField(s string) string {
+	return strings.TrimSpace(fieldSanitizer.Replace(ansi.Strip(s)))
 }
 
-// ParseOutput splits command output into items. Blank lines are skipped; every
-// other line that is not an item is returned in invalid.
-func ParseOutput(out string) (items []Item, invalid []string) {
+// parseLine reads one output line against the producer's declarations. It
+// returns the command it names when that command is not declared, and ok=false
+// when the line is not an Item.
+func parseLine(line string, specs []ItemSpec) (it Item, undeclared string, ok bool) {
+	cols := strings.Split(line, "\t")
+	if len(cols) < 2 || cols[0] == "" {
+		return Item{}, "", false
+	}
+	command := Decode(cols[0])
+	i := slices.IndexFunc(specs, func(s ItemSpec) bool { return s.Command == command })
+	if i < 0 {
+		return Item{}, command, false
+	}
+	spec := specs[i]
+	if len(cols) < 1+len(spec.Fields) {
+		return Item{}, "", false
+	}
+	it.Command = command
+	for j, f := range spec.Fields {
+		v := plainField(Decode(cols[1+j]))
+		switch f {
+		case FieldTitle:
+			it.Title = v
+		case FieldSubtitle:
+			it.Subtitle = v
+		case FieldKeywords:
+			it.Keywords = v
+		case FieldAccessories:
+			it.Accessories = v
+		}
+	}
+	if it.Title == "" {
+		return Item{}, "", false
+	}
+	for _, a := range cols[1+len(spec.Fields):] {
+		it.Args = append(it.Args, Decode(a))
+	}
+	return it, "", true
+}
+
+// parseOutput splits command output into Items. Blank lines are skipped.
+// Lines naming a command missing from specs are reported in undeclared, by
+// command and in order of first use; any other line that is not an Item is
+// returned in invalid.
+func parseOutput(out string, specs []ItemSpec) (items []Item, invalid, undeclared []string) {
 	for _, line := range strings.Split(out, "\n") {
 		line = strings.TrimSuffix(line, "\r")
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		if it, ok := ParseLine(line); ok {
+		it, missing, ok := parseLine(line, specs)
+		switch {
+		case ok:
 			items = append(items, it)
-		} else {
+		case missing != "":
+			if !slices.Contains(undeclared, missing) {
+				undeclared = append(undeclared, missing)
+			}
+		default:
 			invalid = append(invalid, line)
 		}
 	}
-	return items, invalid
-}
-
-var encoder = strings.NewReplacer(`\`, `\\`, "\t", `\t`, "\n", `\n`)
-
-// Encode is the inverse of Decode, so the result is safe to use as one field.
-func Encode(field string) string { return encoder.Replace(field) }
-
-// Line formats the item as `command<TAB>display<TAB>arg1…`, the form ParseLine reads.
-func (it Item) Line() string {
-	fields := []string{Encode(it.Command), Encode(it.Display)}
-	for _, a := range it.Args {
-		fields = append(fields, Encode(a))
-	}
-	return strings.Join(fields, "\t")
+	return items, invalid, undeclared
 }
 
 // Decode turns the escapes \t, \n and \\ into the characters they stand for.

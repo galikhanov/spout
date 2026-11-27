@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -23,14 +24,11 @@ type Command struct {
 	// Then says where Spout goes after this command finishes. Only meaningful
 	// when Final is set.
 	Then FinalMode
-	// Menu marks a list about a single item, such as an action panel. Going
-	// back after an action skips it, because its item has probably changed.
-	Menu bool
-	// Items lists the commands this command's items may name.
-	Items []string
-	// Preview names the command that describes the highlighted item of this
-	// command's list. Empty means no preview pane.
-	Preview string
+	// Actions marks a List about a single Item, an ActionPanel. Going back
+	// after an action skips it, because its Item has probably changed.
+	Actions bool
+	// Items are the @spout.item declarations: the kinds of Item this command prints.
+	Items []ItemSpec
 }
 
 // FinalMode is the value of the @spout.final header.
@@ -44,14 +42,9 @@ const (
 	Return FinalMode = "return"
 )
 
-// Lists reports whether the command declares name in @spout.items.
-func (c *Command) Lists(name string) bool {
-	for _, n := range c.Items {
-		if n == name {
-			return true
-		}
-	}
-	return false
+// Declares reports whether the command has an @spout.item declaration for name.
+func (c *Command) Declares(name string) bool {
+	return slices.ContainsFunc(c.Items, func(s ItemSpec) bool { return s.Command == name })
 }
 
 // Registry holds every usable command, plus warnings about files that were skipped.
@@ -197,56 +190,94 @@ func (r *Registry) add(name, dir string) {
 		return
 	}
 	cmd := &Command{Name: name, Path: path, Title: name, Then: Hide}
-	if t := headers["title"]; t != "" {
-		cmd.Title = t
-	}
-	_, cmd.Start = headers["start"]
-	_, cmd.Menu = headers["menu"]
-	var final string
-	final, cmd.Final = headers["final"]
-	switch mode := FinalMode(final); mode {
-	case "", Hide:
-	case Return:
-		cmd.Then = mode
-	default:
-		r.warn("%s: unknown @spout.final value %q, using hide", name, final)
-	}
-	for _, n := range strings.Fields(headers["items"]) {
-		if !ValidName(n) {
-			r.warn("%s: invalid command name %q in @spout.items", name, n)
-			continue
+	for _, h := range headers {
+		switch h.key {
+		case "start":
+			cmd.Start = true
+		case "title":
+			if h.value != "" {
+				cmd.Title = h.value
+			}
+		case "actions":
+			cmd.Actions = true
+		case "final":
+			cmd.Final = true
+			switch mode := FinalMode(h.value); mode {
+			case "", Hide:
+			case Return:
+				cmd.Then = mode
+			default:
+				r.warn("%s: unknown @spout.final value %q, using hide", name, h.value)
+			}
+		case "item":
+			if spec, ok := r.parseItemSpec(name, h.value); ok {
+				if cmd.Declares(spec.Command) {
+					r.warn("%s: @spout.item %s is declared twice, the first one is used", name, spec.Command)
+					continue
+				}
+				cmd.Items = append(cmd.Items, spec)
+			}
+		default:
+			r.warn("%s: unknown header @spout.%s", name, h.key)
 		}
-		cmd.Items = append(cmd.Items, n)
 	}
-	cmd.Preview = headers["preview"]
+	switch {
+	case cmd.Final && len(cmd.Items) > 0:
+		r.warn("%s: a final command prints no Items, its @spout.item headers are ignored", name)
+		cmd.Items = nil
+	case !cmd.Final && len(cmd.Items) == 0:
+		r.warn("%s: declares no @spout.item, so any Item it prints is an error", name)
+	}
 	r.Commands[name] = cmd
 }
 
-// checkReferences warns about commands named in @spout.items or @spout.preview
-// that are not installed, so a broken chain shows up before anyone picks it.
+// parseItemSpec reads the value of an @spout.item header, `<command> <field>…`.
+// A malformed declaration is reported as a warning and ignored.
+func (r *Registry) parseItemSpec(name, value string) (ItemSpec, bool) {
+	words := strings.Fields(value)
+	if len(words) == 0 || !ValidName(words[0]) {
+		r.warn("%s: @spout.item %q must start with a command name, ignored", name, value)
+		return ItemSpec{}, false
+	}
+	spec := ItemSpec{Command: words[0], Fields: words[1:]}
+	for i, f := range spec.Fields {
+		if !slices.Contains(knownFields, f) {
+			r.warn("%s: @spout.item %s: unknown field %q (use %s), ignored", name, spec.Command, f, strings.Join(knownFields, ", "))
+			return ItemSpec{}, false
+		}
+		if slices.Contains(spec.Fields[:i], f) {
+			r.warn("%s: @spout.item %s lists %s twice, ignored", name, spec.Command, f)
+			return ItemSpec{}, false
+		}
+	}
+	if !slices.Contains(spec.Fields, FieldTitle) {
+		r.warn("%s: @spout.item %s must list the title field, ignored", name, spec.Command)
+		return ItemSpec{}, false
+	}
+	return spec, true
+}
+
+// checkReferences warns about commands named in @spout.item that are not
+// installed, so a broken chain shows up before anyone picks it.
 func (r *Registry) checkReferences() {
 	for _, c := range r.Commands {
-		refs := c.Items
-		if c.Preview != "" {
-			refs = append(refs[:len(refs):len(refs)], c.Preview)
-		}
-		for _, n := range refs {
-			if !r.Exists(n) {
-				r.warn("%s refers to %s, which is not installed", c.Name, n)
+		for _, s := range c.Items {
+			if !r.Exists(s.Command) {
+				r.warn("%s refers to %s, which is not installed", c.Name, s.Command)
 			}
 		}
 	}
 	sort.Strings(r.Warnings)
 }
 
-// IsMenu reports whether the list name prints is a menu about one item, which
-// @spout.final return skips.
-func (r *Registry) IsMenu(name string) bool {
-	if name == ConfirmCommand {
+// IsActions reports whether the view name shows is about one Item, an
+// ActionPanel or an Alert, which @spout.final return skips.
+func (r *Registry) IsActions(name string) bool {
+	if name == ConfirmAlertCommand {
 		return true
 	}
 	c := r.Commands[name]
-	return c != nil && c.Menu
+	return c != nil && c.Actions
 }
 
 // Exists reports whether name is a built-in or an installed command.
@@ -271,20 +302,22 @@ const (
 
 var headerPattern = regexp.MustCompile(`@spout\.([a-z]+)(?:[ \t]+(.*?))?[ \t]*$`)
 
+type header struct{ key, value string }
+
 // readHeaders collects `@spout.<key> <value>` markers from the first lines of a
-// file, whatever comment syntax surrounds them.
-func readHeaders(path string) (map[string]string, error) {
+// file, in order, whatever comment syntax surrounds them.
+func readHeaders(path string) ([]header, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	headers := map[string]string{}
+	var headers []header
 	r := bufio.NewReader(io.LimitReader(f, headerMaxBytes))
 	for range headerLines {
 		line, err := r.ReadString('\n')
 		if m := headerPattern.FindStringSubmatch(strings.TrimRight(line, "\r\n")); m != nil {
-			headers[m[1]] = m[2]
+			headers = append(headers, header{m[1], m[2]})
 		}
 		if err != nil {
 			break

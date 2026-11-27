@@ -9,6 +9,13 @@ import (
 	"strings"
 )
 
+// ConfirmCommand asks before running another command. Its arguments are that
+// command's name and arguments.
+const ConfirmCommand = "spout/confirm"
+
+// builtins are the commands of the reserved spout owner.
+var builtins = map[string]bool{"spout/open": true, "spout/copy": true, "spout/show": true, ConfirmCommand: true}
+
 func runBuiltin(name string, args []string) Outcome {
 	switch name {
 	case "spout/open":
@@ -18,7 +25,7 @@ func runBuiltin(name string, args []string) Outcome {
 		if err := openTarget(args[0]); err != nil {
 			return failure("spout/open %s: %v", args[0], err)
 		}
-		return Outcome{Kind: Finish}
+		return Outcome{Kind: Finish, Then: Hide}
 	case "spout/copy":
 		if len(args) == 0 {
 			return failure("spout/copy needs a text argument")
@@ -26,7 +33,12 @@ func runBuiltin(name string, args []string) Outcome {
 		if err := copyText(args[0]); err != nil {
 			return failure("spout/copy: %v", err)
 		}
-		return Outcome{Kind: Finish}
+		return Outcome{Kind: Finish, Then: Hide, Message: "Copied to the clipboard"}
+	case ConfirmCommand:
+		if len(args) == 0 || args[0] == "" {
+			return failure("spout/confirm needs the command to run as its first argument")
+		}
+		return Outcome{Kind: ShowItems, Items: []Item{{Command: args[0], Display: "Yes, continue", Args: args[1:]}}}
 	case "spout/show":
 		return Outcome{Kind: ShowText, Text: strings.Join(args, "\n")}
 	}

@@ -52,3 +52,12 @@ func TestLabel(t *testing.T) {
 		}
 	}
 }
+
+func TestLineRoundTrip(t *testing.T) {
+	in := Item{Command: "a/b", Display: "x\ty", Args: []string{`back\slash`, "two\nlines", ""}}
+	out, ok := ParseLine(in.Line())
+	if !ok || out.Command != in.Command || out.Display != in.Display || len(out.Args) != 3 ||
+		out.Args[0] != in.Args[0] || out.Args[1] != in.Args[1] || out.Args[2] != "" {
+		t.Errorf("round trip: %#v", out)
+	}
+}

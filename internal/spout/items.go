@@ -55,6 +55,20 @@ func ParseOutput(out string) (items []Item, invalid []string) {
 	return items, invalid
 }
 
+var encoder = strings.NewReplacer(`\`, `\\`, "\t", `\t`, "\n", `\n`)
+
+// Encode is the inverse of Decode, so the result is safe to use as one field.
+func Encode(field string) string { return encoder.Replace(field) }
+
+// Line formats the item as `command<TAB>display<TAB>arg1…`, the form ParseLine reads.
+func (it Item) Line() string {
+	fields := []string{Encode(it.Command), Encode(it.Display)}
+	for _, a := range it.Args {
+		fields = append(fields, Encode(a))
+	}
+	return strings.Join(fields, "\t")
+}
+
 // Decode turns the escapes \t, \n and \\ into the characters they stand for.
 // Any other backslash is kept as is.
 func Decode(field string) string {

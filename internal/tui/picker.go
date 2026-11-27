@@ -25,7 +25,11 @@ const (
 //
 // fzf receives `index<TAB>label` lines and only displays the label, so the
 // chosen line maps back to its item without parsing the label again.
-func Pick(prompt, header string, labels []string) (int, PickStatus, error) {
+//
+// footer, when not empty, is shown below the list. preview, when not empty,
+// is a shell command fzf runs for the highlighted line; `{1}` in it is
+// replaced with that line's index.
+func Pick(prompt, header, footer string, labels []string, preview string) (int, PickStatus, error) {
 	var in bytes.Buffer
 	for i, l := range labels {
 		fmt.Fprintf(&in, "%d\t%s\n", i, l)
@@ -34,6 +38,12 @@ func Pick(prompt, header string, labels []string) (int, PickStatus, error) {
 	args := []string{"--layout=reverse", "--delimiter", "\t", "--with-nth", "2..", "--ansi", "--prompt", prompt}
 	if header != "" {
 		args = append(args, "--header", header)
+	}
+	if footer != "" {
+		args = append(args, "--footer", footer)
+	}
+	if preview != "" {
+		args = append(args, "--preview", preview, "--preview-window", "right,50%,wrap")
 	}
 	c := exec.Command("fzf", args...)
 	c.Stdin = &in

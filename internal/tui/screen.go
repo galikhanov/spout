@@ -16,8 +16,9 @@ const (
 )
 
 // ShowText fills the terminal with text and waits for a single key press.
-// It reports whether that key was Esc.
-func ShowText(header, text string) (back bool, err error) {
+// footer, when not empty, is shown above the key hints. It reports whether
+// the key was Esc.
+func ShowText(header, text, footer string) (back bool, err error) {
 	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
 	if err != nil {
 		return false, err
@@ -30,6 +31,9 @@ func ShowText(header, text string) (back bool, err error) {
 		b.WriteString(dim + header + reset + "\n\n")
 	}
 	b.WriteString(text)
+	if footer != "" {
+		b.WriteString("\n\n" + footer)
+	}
 	b.WriteString("\n\n" + dim + "esc back · any other key close" + reset)
 	// Raw mode turns off newline translation, so lines need explicit carriage returns.
 	fmt.Fprint(tty, strings.ReplaceAll(b.String(), "\n", "\r\n"))

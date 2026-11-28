@@ -209,7 +209,7 @@ func (r *Registry) add(name, dir string) {
 	}
 	cmd := &Command{Name: name, Path: path, Title: name, Output: List}
 	outputSeen := false
-	var actions []string
+	var actions, details []string
 	for _, h := range headers {
 		switch h.key {
 		case "root":
@@ -241,12 +241,17 @@ func (r *Registry) add(name, dir string) {
 			// Actions may come before the kind they belong to, so they are
 			// read once every kind is known.
 			actions = append(actions, h.value)
+		case "detail":
+			details = append(details, h.value)
 		default:
 			r.warn("%s: unknown header @spout.%s", name, h.key)
 		}
 	}
 	for _, v := range actions {
 		r.parseAction(cmd, v)
+	}
+	for _, v := range details {
+		r.parseDetail(cmd, v)
 	}
 	kinds := cmd.Items[:0]
 	for _, s := range cmd.Items {
@@ -339,27 +344,75 @@ func (r *Registry) parseAction(cmd *Command, value string) {
 		bad("{@} cannot be used in the title")
 		return
 	}
-	if a.Command = words[1]; !ValidName(a.Command) {
-		bad("%q is not a command name", a.Command)
+	if err := parseRun(&a, spec, words[1:]); err != nil {
+		bad("%v", err)
 		return
 	}
+	spec.Actions = append(spec.Actions, a)
+}
+
+// parseRun reads the `<command> [<arg>…]` words of an @spout.action or
+// @spout.detail value into a, checking every placeholder against spec.
+func parseRun(a *ActionSpec, spec *ItemSpec, words []string) error {
+	if a.Command = words[0]; !ValidName(a.Command) {
+		return fmt.Errorf("%q is not a command name", a.Command)
+	}
 	fields := a.Title.fields()
-	for _, w := range words[2:] {
+	for _, w := range words[1:] {
 		t, err := parseTemplate(w)
 		if err != nil {
-			bad("%v", err)
-			return
+			return err
 		}
 		a.Args = append(a.Args, t)
 		fields = append(fields, t.fields()...)
 	}
 	for _, f := range fields {
 		if !spec.declares(f) {
-			bad("uses {%s}, which @spout.item %s does not declare", f, spec.Kind)
-			return
+			return fmt.Errorf("uses {%s}, which @spout.item %s does not declare", f, spec.Kind)
 		}
 	}
-	spec.Actions = append(spec.Actions, a)
+	return nil
+}
+
+// parseDetail reads the value of an @spout.detail header,
+// `<kind> <command> [<arg>…]`, and sets it as its kind's detail. A malformed
+// or repeated declaration is reported as a warning and ignored.
+func (r *Registry) parseDetail(cmd *Command, value string) {
+	bad := func(format string, args ...any) {
+		r.warn("%s: @spout.detail %s: %s, ignored", cmd.Name, value, fmt.Sprintf(format, args...))
+	}
+	words, err := splitWords(value)
+	if err != nil {
+		bad("%v", err)
+		return
+	}
+	if len(words) == 0 {
+		bad("missing kind")
+		return
+	}
+	spec := cmd.Kind(words[0])
+	if spec == nil {
+		bad("no @spout.item %s", words[0])
+		return
+	}
+	if len(words) < 2 {
+		bad("needs a command")
+		return
+	}
+	if strings.HasPrefix(words[1], "--") {
+		bad("unknown flag %s", words[1])
+		return
+	}
+	if spec.Detail != nil {
+		bad("@spout.item %s already has a detail", spec.Kind)
+		return
+	}
+	var d ActionSpec
+	if err := parseRun(&d, spec, words[1:]); err != nil {
+		bad("%v", err)
+		return
+	}
+	spec.Detail = &d
 }
 
 // rootActionTitle is the title of a root Item's action when @spout.root
@@ -427,13 +480,24 @@ func parseFlags(words []string) (confirm bool, rest []string, err error) {
 // installed, so a broken chain shows up before anyone picks it.
 func (r *Registry) checkReferences() {
 	for _, c := range r.Commands {
-		var missing []string
+		var missing, notDetail []string
 		for _, s := range c.Items {
-			for _, a := range s.Actions {
+			runs := s.Actions
+			if s.Detail != nil {
+				runs = append(slices.Clip(runs), *s.Detail)
+			}
+			for _, a := range runs {
 				if !r.Exists(a.Command) && !slices.Contains(missing, a.Command) {
 					missing = append(missing, a.Command)
 					r.warn("%s refers to %s, which is not installed", c.Name, a.Command)
 				}
+			}
+			if s.Detail == nil {
+				continue
+			}
+			if d, ok := r.Commands[s.Detail.Command]; ok && d.Output != Detail && !slices.Contains(notDetail, d.Name) {
+				notDetail = append(notDetail, d.Name)
+				r.warn("%s shows %s as an Item detail, but its @spout.output is %s, not detail", c.Name, d.Name, d.Output)
 			}
 		}
 	}

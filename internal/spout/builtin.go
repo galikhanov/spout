@@ -14,9 +14,11 @@ import (
 // Built-in commands, owned by the reserved spout owner. They are ordinary
 // commands whose files ship inside the binary.
 const (
-	OpenCommand   = "spout/open"
-	CopyCommand   = "spout/copy-to-clipboard"
-	DetailCommand = "spout/detail"
+	OpenCommand     = "spout/open"
+	CopyCommand     = "spout/copy-to-clipboard"
+	CopyFileCommand = "spout/copy-file-to-clipboard"
+	RevealCommand   = "spout/reveal"
+	DetailCommand   = "spout/detail"
 )
 
 //go:embed builtins

@@ -6,6 +6,8 @@ package tui
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"charm.land/bubbles/v2/textinput"
@@ -74,9 +76,37 @@ type step struct {
 	panelOffset int
 	confirm     spout.Action
 
+	// details holds the Item details shown so far, by detailKey, until the
+	// List is replaced. hasDetail says whether any of its Items has one,
+	// which gives the List a detail pane.
+	details   map[string]*itemDetail
+	hasDetail bool
+
 	text     string
+	image    *picture
 	exitCode int
 	scroll   int
+}
+
+// itemDetail is the outcome of an Item's detail command, as the pane next to
+// its List shows it.
+type itemDetail struct {
+	out     spout.Outcome
+	picture *picture
+}
+
+// detailKey identifies an Item's detail by what it runs, so Items that show
+// the same detail share it.
+func detailKey(a *spout.Action) string {
+	return a.Command + "\x00" + strings.Join(a.Args, "\x00")
+}
+
+// detailRun is the detail command running for the Item under the cursor.
+type detailRun struct {
+	id     int
+	key    string
+	step   *step
+	cancel context.CancelFunc
 }
 
 // runKind says what happens when a run finishes.
@@ -108,6 +138,10 @@ type (
 		id  int
 		out spout.Outcome
 	}
+	detailDoneMsg struct {
+		id  int
+		out spout.Outcome
+	}
 	spinnerShowMsg  struct{ id int }
 	spinnerTickMsg  struct{ id int }
 	toastExpiredMsg struct{ id int }
@@ -135,6 +169,7 @@ type Model struct {
 
 	run       *running
 	nextRunID int
+	detail    *detailRun
 	frame     int
 
 	toast   string
@@ -206,9 +241,14 @@ func (m *Model) newStep(title, command string, args []string, out spout.Outcome)
 		s.kind = listView
 		s.items = out.Items
 		s.matches = filter(s.items, "")
+		s.details = map[string]*itemDetail{}
+		s.hasDetail = slices.ContainsFunc(s.items, func(it spout.Item) bool { return it.Detail != nil })
 	default:
 		s.kind = detailView
 		s.text = out.Text
+		if out.Image != nil {
+			s.image = &picture{img: out.Image}
+		}
 		s.exitCode = out.ExitCode
 	}
 	return s
@@ -233,7 +273,17 @@ func (m *Model) leave() {
 
 func (m *Model) Init() tea.Cmd { return tea.RequestBackgroundColor }
 
+// Update handles msg, then starts the detail command of the Item now under
+// the cursor if its detail pane has nothing to show for it yet.
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	_, cmd := m.update(msg)
+	if d := m.syncDetail(); d != nil {
+		cmd = tea.Batch(cmd, d)
+	}
+	return m, cmd
+}
+
+func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
@@ -248,6 +298,17 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.run = nil
 		r.cancel()
 		return m, m.finish(r, msg.out)
+	case detailDoneMsg:
+		d := m.detail
+		if d == nil || msg.id != d.id {
+			return m, nil
+		}
+		m.detail = nil
+		d.cancel()
+		if msg.out.Kind != spout.Canceled {
+			d.step.details[d.key] = newItemDetail(d.key, msg.out)
+		}
+		return m, nil
 	case spinnerShowMsg:
 		if m.run != nil && m.run.id == msg.id {
 			m.run.spinner = true
@@ -450,9 +511,55 @@ func (m *Model) start(r *running, name string, args []string) tea.Cmd {
 	m.frame = 0
 	execute, id := m.execute, r.id
 	return tea.Batch(
-		func() tea.Msg { return runDoneMsg{id: id, out: execute(ctx, name, args)} },
+		func() tea.Msg { return runDoneMsg{id: id, out: prepare(execute(ctx, name, args))} },
 		m.after(spinnerDelay, spinnerShowMsg{id}),
 	)
+}
+
+// syncDetail starts the detail command of the Item under the cursor when the
+// top List shows a detail pane and has not shown that Item's detail yet. Only
+// one detail command runs at a time: moving on stops the previous one.
+func (m *Model) syncDetail() tea.Cmd {
+	t := m.top()
+	var want *spout.Action
+	if it, ok := current(t); ok && m.showsPane(t) {
+		want = it.Detail
+	}
+	key := ""
+	if want != nil {
+		key = detailKey(want)
+		if _, done := t.details[key]; done {
+			want = nil
+		}
+	}
+	if d := m.detail; d != nil {
+		if want != nil && d.key == key && d.step == t {
+			return nil
+		}
+		d.cancel()
+		m.detail = nil
+	}
+	if want == nil {
+		return nil
+	}
+	m.nextRunID++
+	ctx, cancel := context.WithCancel(context.Background())
+	m.detail = &detailRun{id: m.nextRunID, key: key, step: t, cancel: cancel}
+	execute, id, name, args := m.execute, m.nextRunID, want.Command, want.Args
+	return func() tea.Msg { return detailDoneMsg{id: id, out: prepare(execute(ctx, name, args))} }
+}
+
+func newItemDetail(key string, out spout.Outcome) *itemDetail {
+	d := &itemDetail{out: out}
+	switch {
+	case out.Kind == spout.ShowDetail && out.Image != nil:
+		d.picture = &picture{img: out.Image}
+	case out.Kind != spout.ShowDetail:
+		name, _, _ := strings.Cut(key, "\x00")
+		d.out = spout.Outcome{Kind: spout.ShowDetail, ExitCode: 1,
+			Text: name + " is not a @spout.output detail command, so it cannot show an Item detail"}
+	}
+	return d
 }
 
 func (m *Model) cancelRun() {

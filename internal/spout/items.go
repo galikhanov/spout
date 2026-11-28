@@ -17,6 +17,9 @@ type Item struct {
 	Accessories string
 	Args        []string
 	Actions     []Action
+	// Detail, when set, is the command whose output describes the Item in
+	// the pane next to its List. Its Title is empty.
+	Detail *Action
 }
 
 // Action is one thing an Item can do: run Command with Args. Confirm asks
@@ -64,6 +67,9 @@ type ItemSpec struct {
 	Kind    string
 	Fields  []string
 	Actions []ActionSpec
+	// Detail is the kind's @spout.detail declaration, if it has one. Its
+	// Title is empty.
+	Detail *ActionSpec
 }
 
 // String formats the declaration the way it is written in a header.
@@ -76,6 +82,9 @@ func (s ItemSpec) minArgs() int {
 	n := 0
 	for _, a := range s.Actions {
 		n = max(n, a.maxArg())
+	}
+	if s.Detail != nil {
+		n = max(n, s.Detail.maxArg())
 	}
 	return n
 }
@@ -161,6 +170,10 @@ func parseLine(line string, specs []ItemSpec) (it Item, undeclared string, ok bo
 	}
 	for _, a := range spec.Actions {
 		it.Actions = append(it.Actions, a.fill(it))
+	}
+	if spec.Detail != nil {
+		d := spec.Detail.fill(it)
+		it.Detail = &d
 	}
 	return it, "", true
 }

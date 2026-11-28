@@ -3,6 +3,7 @@ package tui
 import (
 	"bytes"
 	"context"
+	"image"
 	"image/color"
 	"strings"
 	"testing"
@@ -63,7 +64,35 @@ func gallery(release chan struct{}) map[string]fakeCommand {
 			)
 		}},
 		"o/empty": {root: true, run: func([]string) spout.Outcome { return list() }},
+		"o/files": {root: true, run: func([]string) spout.Outcome {
+			open := act("Open", "o/open")
+			return list(
+				withDetail(spout.Item{Kind: "file", Title: "notes.txt", Subtitle: "~/Documents", Accessories: "2 KB", Actions: []spout.Action{open}},
+					"o/about", "notes.txt"),
+				withDetail(spout.Item{Kind: "file", Title: "sunset.png", Subtitle: "~/Pictures", Accessories: "1.2 MB", Actions: []spout.Action{act("Open", "o/picture")}},
+					"o/picture"),
+			)
+		}},
+		"o/about": {run: func(args []string) spout.Outcome {
+			return spout.Outcome{Kind: spout.ShowDetail, Text: args[0] + "\n\nShopping list for the weekend, with a line long enough to wrap in the pane."}
+		}},
+		"o/picture": {run: func([]string) spout.Outcome {
+			return spout.Outcome{Kind: spout.ShowDetail, Image: gradient(16, 8)}
+		}},
 	}
+}
+
+// gradient is a w×h image that fades from red on the left to blue on the
+// right, and darkens towards the bottom.
+func gradient(w, h int) image.Image {
+	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			shade := 255 - y*128/h
+			img.SetNRGBA(x, y, color.NRGBA{uint8(shade * (w - 1 - x) / (w - 1)), 64, uint8(shade * x / (w - 1)), 255})
+		}
+	}
+	return img
 }
 
 // viewStep is one thing a view test does: send messages, then wait until the
@@ -119,6 +148,11 @@ func TestView(t *testing.T) {
 		{name: "light", steps: []viewStep{{send: []tea.Msg{tea.BackgroundColorMsg{Color: color.White}}}, {send: keys("procs", "enter"), until: "Safari"}}},
 		{name: "ansi16", steps: []viewStep{{send: []tea.Msg{tea.ColorProfileMsg{Profile: colorprofile.ANSI}}}, {send: keys("procs", "enter"), until: "Safari"}}},
 		{name: "no_color", steps: []viewStep{{send: []tea.Msg{tea.ColorProfileMsg{Profile: colorprofile.Ascii}}}, {send: keys("procs", "enter"), until: "Safari"}}},
+		{name: "item_detail", width: 100, steps: []viewStep{{send: keys("o/files", "enter"), until: "Shopping"}}},
+		{name: "item_detail_image", width: 100, steps: []viewStep{{send: keys("o/files", "enter"), until: "Shopping"},
+			{send: keys("down"), until: "▀"}}},
+		{name: "detail_image", steps: []viewStep{{send: keys("o/files", "enter"), until: "Shopping"},
+			{send: keys("down", "enter"), until: "close"}}},
 		{name: "emoji_wcwidth", steps: []viewStep{{send: keys("o/emoji", "enter"), until: "grinning"}}},
 		{name: "emoji_graphemes", steps: []viewStep{{send: []tea.Msg{tea.ModeReportMsg{Mode: ansi.ModeUnicodeCore, Value: ansi.ModeSet}}},
 			{send: keys("o/emoji", "enter"), until: "grinning"}}},

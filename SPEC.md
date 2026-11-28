@@ -100,7 +100,7 @@ The output is an error (see *Running a command*) if any line:
 - has no tab,
 - names a kind the producer does not declare,
 - has fewer columns than its kind's fields need,
-- has fewer arguments than its kind's actions use, or
+- has fewer arguments than its kind's actions and detail use, or
 - has an empty title.
 
 ## Actions
@@ -126,6 +126,34 @@ An action is what an Item does: a title, the command it runs and that command's 
 An action does not care what its command outputs. If the command is final, it finishes the chain (see *Toast and HUD*). If it prints Items, Spout pushes its List: that is how one List leads to the next.
 
 The first action of a kind is its primary action, run with Enter. The second, if there is one, runs with Ctrl-Enter. Every action is in the Item's ActionPanel, opened with Ctrl-K.
+
+## Item detail
+
+A kind can also declare a detail: a command that describes an Item of that kind in a pane next to the List, like Raycast's `List.Item.Detail`.
+
+```sh
+# @spout.detail <kind> <command> [<arg>…]
+```
+
+- The value is read like an `@spout.action` value without the flags and the title: the command, then its arguments, which are templates with the same placeholders.
+- The command is a `@spout.output detail` command, such as `spout/detail`. The pane shows what it prints as a Detail does: text, or an image (see *Detail*).
+- Spout runs it when an Item of that kind comes under the cursor, and only while the pane is on screen (see *List*). The result is kept while the List lasts, so coming back to an Item does not run its detail again. A detail command still running when the cursor moves on is stopped. When a List re-runs after a `toast` command, its details run again.
+- A kind has at most one detail. Kinds without one show a blank pane.
+
+`example/screenshots` shows each screenshot next to the List:
+
+```sh
+# @spout.item screenshot title subtitle accessories
+# @spout.detail screenshot example/screenshot-detail {1}
+```
+
+`example/screenshot-detail/main.sh` (shortened)
+
+```sh
+#!/bin/sh
+# @spout.output detail
+cat "$1"
+```
 
 ## Commands
 
@@ -156,6 +184,7 @@ Headers are read from the top of the `main` file, the header block. It ends at t
 | `@spout.root [--confirm] [<title> [<action title>]]` | Lists the command on the root List, as an Item titled `<title>` with one action titled `<action title>`, and runs it from there with no arguments. The title defaults to the command name and the action title to `Open`. The value is split into words like an `@spout.action` value, so a title with spaces is quoted. `--confirm` works as it does there and needs an action title, which the Alert asks with. A root command has no Item, so its titles cannot use placeholders; `{{` and `}}` still stand for `{` and `}`. |
 | `@spout.item <kind> <field>…` | Declares one kind of Item this command prints: its name and its fields, in column order. A kind name uses `a-z`, `0-9` and `-`. Repeat the header for each kind. Required when the command's output is `list`, and not allowed otherwise. |
 | `@spout.action <kind> …` | Declares one action of a kind (see *Actions*). Repeat it for each action, in order. Every kind needs at least one. |
+| `@spout.detail <kind> <command> [<arg>…]` | Declares the detail of a kind (see *Item detail*). At most one per kind. |
 | `@spout.output list\|detail\|toast\|hud` | Where Spout shows what the command prints, and so where it goes next. Defaults to `list` (see *Running a command*). |
 
 At startup Spout warns, on the root List, about the following. The declaration a warning is about is ignored:
@@ -164,9 +193,11 @@ At startup Spout warns, on the root List, about the following. The declaration a
 - `@spout.root` declarations that are malformed, repeated, use an unknown flag or placeholders, or use `--confirm` without an action title; a malformed one leaves the command off the root List,
 - `@spout.item` declarations that are malformed, repeat a kind, name an unknown field or leave out `title`,
 - `@spout.action` declarations that are malformed, name an undeclared kind, use an unknown flag or placeholder, or use a field their kind does not declare,
+- `@spout.detail` declarations that are malformed in the same ways, use a flag, or repeat a kind's detail,
+- details whose command's `@spout.output` is not `detail`,
 - kinds with no action, which are dropped,
 - `list` commands that declare no kinds, and commands of any other output that declare some,
-- any command an action runs that is not installed.
+- any command an action or detail runs that is not installed.
 
 Together, the `@spout.action` headers form the dependency graph of the installed commands.
 
@@ -177,7 +208,8 @@ Spout runs the command's `main` file with its arguments and captures stdout and 
 | Exit | `@spout.output` | Prints | Result |
 |---|---|---|---|
 | 0 | `toast`, `hud` | anything | The trimmed stdout is the result message (see *Toast and HUD*). |
-| 0 | `detail` | anything | A Detail showing stdout, without its trailing newlines. |
+| 0 | `detail` | a PNG, JPEG or GIF image | A Detail showing the image. An image that cannot be read is an error Detail. |
+| 0 | `detail` | anything else | A Detail showing stdout, without its trailing newlines. |
 | 0 | `list` | Items only, all of declared kinds | A List of those Items. |
 | 0 | `list` | Items of kinds it does not declare | Detail listing the undeclared kinds. |
 | 0 | `list` | empty | A List showing the EmptyView "No results". |
@@ -225,6 +257,8 @@ Typing filters the Items. The search text is split on spaces, and an Item is sho
 
 When the search text matches nothing, the EmptyView "No matches" is shown and Enter does nothing.
 
+When any Item of a List has a detail and the window is at least 72 columns wide, the List shares the screen with the detail pane, as Raycast's List does when it shows details. The search bar keeps the full width. Below it, the Items take the left two fifths of the width, between 30 and 64 columns, without their accessories; a rule separates them from the pane, which takes the rest. The pane shows the detail of the Item under the cursor: text wrapped to its width and cut at the bottom, an error in the error colour, or an image centred and as large as fits. It is blank while the detail command runs and for an Item without a detail. A narrower window shows no pane and runs no detail commands.
+
 | Key | Does |
 |---|---|
 | ↑ / Ctrl-P, ↓ / Ctrl-N / Ctrl-J | Move the cursor |
@@ -249,6 +283,8 @@ The actions of the Item under the cursor, in a box over the bottom right of the 
 
 Full-screen plain text: the output of a `@spout.output detail` command such as `spout/detail`, an error, or the message about missing root commands.
 
+When a `@spout.output detail` command prints an image, the Detail, or the List's detail pane, shows the image instead, as large as fits. Each cell is a `▀` whose two colours are two pixels, one above the other, so it works in any terminal that shows 24-bit or 256 colours. Transparent pixels are blended with black on a dark background and white on a light one. Without colour, a line such as `Image, 2922 × 1392` stands in for the image.
+
 | Key | Does |
 |---|---|
 | ↑, ↓, PgUp, PgDn, Space | Scroll |
@@ -271,6 +307,8 @@ Built-ins are ordinary commands of the `spout` owner, written in shell like any 
 |---|---|---|
 | `spout/open <target>` | Opens a file, app or URL with `open` on macOS or `xdg-open` on Linux. | `@spout.output hud` |
 | `spout/copy-to-clipboard <text>` | Copies the text with `pbcopy`, `wl-copy` or `xclip`, falling back to OSC 52. Its message is "Copied to the clipboard". | `@spout.output hud` |
+| `spout/copy-file-to-clipboard <path>` | Copies a file. Images (PNG, JPEG, GIF, TIFF on macOS; any `image/*` type on Linux) are copied as image data, so they paste into chats and editors; other files are copied as a file. Uses AppleScript on macOS and `wl-copy` or `xclip` on Linux. Its message is "Copied to the clipboard". | `@spout.output hud` |
+| `spout/reveal <path>` | Shows a file or folder selected in the file manager: `open -R` on macOS, the `org.freedesktop.FileManager1` D-Bus interface on Linux, falling back to opening the folder that holds it. | `@spout.output hud` |
 | `spout/detail <text>…` | Shows its arguments, one per line, in a Detail. | `@spout.output detail` |
 
 The root List is not a command. Spout builds it from the root commands it found.
@@ -292,7 +330,8 @@ These are deliberately out of v1. Each can be added later without breaking exist
   - A live List that re-runs its producer on every keypress, with a debounce. The calculator needs this. It is also how a producer would match fields other than the title and keywords.
 - **Action shortcuts:** keys for actions past the second, like Raycast's `shortcut`, as another `@spout.action` flag.
 - **Per-Item actions:** hiding some of a kind's actions on one Item. Today a producer declares a second kind instead.
-- **Item detail:** a pane next to the List describing the highlighted Item, like Raycast's `List.Item.Detail`.
+- **Item detail:** metadata rows below the text or image, like Raycast's `List.Item.Detail.Metadata`; scrolling the pane; a key that hides it.
+- **Terminal graphics:** drawing images at full resolution with the kitty or iTerm2 graphics protocols where the terminal has them, rather than with half blocks.
 - **Sections:** headings that group the Items of a List.
 - **Real columns:** several accessories, each aligned as its own column.
 - **Icons.**

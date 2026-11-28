@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image"
 	"os/exec"
 	"strings"
 )
@@ -16,7 +17,8 @@ const (
 	// ShowList opens a List over Outcome.Items, which may be empty.
 	ShowList OutcomeKind = iota
 	// ShowDetail shows Outcome.Text, the output of a `@spout.output detail`
-	// command or an error. Closing it exits with Outcome.ExitCode.
+	// command or an error, or Outcome.Image when that output is an image.
+	// Closing it exits with Outcome.ExitCode.
 	ShowDetail
 	// Finish ends the chain. Outcome.Output, Toast or HUD, says how to show
 	// Outcome.Message, the command's result message.
@@ -30,6 +32,7 @@ type Outcome struct {
 	Kind     OutcomeKind
 	Items    []Item
 	Text     string
+	Image    image.Image
 	ExitCode int
 	Output   Output
 	Message  string
@@ -73,6 +76,13 @@ func runCommand(ctx context.Context, cmd *Command, args []string) Outcome {
 	case Toast, HUD:
 		return Outcome{Kind: Finish, Output: cmd.Output, Message: strings.TrimSpace(stdout.String())}
 	case Detail:
+		img, isImage, err := detailImage(stdout.Bytes())
+		switch {
+		case err != nil:
+			return failure("%s printed an image Spout cannot read: %v", cmd.Name, err)
+		case isImage:
+			return Outcome{Kind: ShowDetail, Image: img}
+		}
 		return Outcome{Kind: ShowDetail, Text: strings.TrimRight(stdout.String(), "\n")}
 	}
 	items, invalid, undeclared := parseOutput(stdout.String(), cmd.Items)

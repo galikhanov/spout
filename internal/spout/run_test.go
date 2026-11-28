@@ -1,7 +1,12 @@
 package spout
 
 import (
+	"bytes"
 	"context"
+	"image"
+	pngenc "image/png"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +23,9 @@ func TestExecute(t *testing.T) {
 	writeScript(t, dir, "t/empty/main.sh", "# @spout.item note title\n# @spout.action note Show spout/detail\n")
 	writeScript(t, dir, "t/noisy/main.sh", "# @spout.item note title\n# @spout.action note Show spout/detail\necho 'Switched to branch main'\n")
 	writeScript(t, dir, "t/readme/main.sh", "# @spout.output detail\nprintf 'About %s\\n\\n' \"$1\"\n")
+	writeScript(t, dir, "t/image/main.sh", "# @spout.output detail\ncat \"$1\"\n")
+	writeScript(t, dir, "t/detailed/main.sh", "# @spout.item note title\n# @spout.action note Show spout/detail {1}\n# @spout.detail note t/readme {2}\n"+
+		`printf 'note\ta\tone\ttwo\n'`+"\n")
 	writeScript(t, dir, "t/broken/main.sh", "echo oops >&2; exit 3\n")
 	writeScript(t, dir, "t/done/main.sh", "# @spout.output toast\necho '  Killed it  '\n")
 	writeScript(t, dir, "t/quiet/main.sh", "# @spout.output hud\n")
@@ -58,6 +66,29 @@ func TestExecute(t *testing.T) {
 
 	if out := Execute(ctx, reg, "t/readme", []string{"sleep"}); out.Kind != ShowDetail || out.ExitCode != 0 || out.Text != "About sleep" {
 		t.Errorf("detail: %#v", out)
+	}
+
+	if out := Execute(ctx, reg, "t/detailed", nil); out.Kind != ShowList || len(out.Items) != 1 || out.Items[0].Detail == nil ||
+		out.Items[0].Detail.Command != "t/readme" || len(out.Items[0].Detail.Args) != 1 || out.Items[0].Detail.Args[0] != "two" {
+		t.Errorf("an Item's detail is filled in from it: %#v", out)
+	}
+
+	png := filepath.Join(dir, "dot.png")
+	var buf bytes.Buffer
+	if err := pngenc.Encode(&buf, image.NewNRGBA(image.Rect(0, 0, 3, 2))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(png, buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out := Execute(ctx, reg, "t/image", []string{png}); out.Kind != ShowDetail || out.Image == nil || out.Image.Bounds().Dx() != 3 {
+		t.Errorf("a Detail that prints an image shows it: %#v", out)
+	}
+	if err := os.WriteFile(png, buf.Bytes()[:20], 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out := Execute(ctx, reg, "t/image", []string{png}); out.Kind != ShowDetail || out.ExitCode != 1 || !strings.Contains(out.Text, "cannot read") {
+		t.Errorf("a broken image is an error: %#v", out)
 	}
 
 	if out := Execute(ctx, reg, "t/broken", nil); out.Kind != ShowDetail || !strings.Contains(out.Text, "exit status 3") || !strings.Contains(out.Text, "oops") {

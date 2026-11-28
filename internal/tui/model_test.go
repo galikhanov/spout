@@ -526,3 +526,78 @@ func TestNoRootCommands(t *testing.T) {
 		t.Errorf("root = %#v", h.m.top())
 	}
 }
+
+// withDetail gives it a detail that runs command with args.
+func withDetail(it spout.Item, command string, args ...string) spout.Item {
+	d := act("", command, args...)
+	it.Detail = &d
+	return it
+}
+
+func TestItemDetail(t *testing.T) {
+	var runs []string
+	h := newHarness(t, map[string]fakeCommand{
+		"o/files": {root: true, run: func([]string) spout.Outcome {
+			return list(
+				withDetail(item("a", nil, act("Open", "o/open")), "o/about", "a"),
+				withDetail(item("b", nil, act("Open", "o/open")), "o/about", "b"),
+				item("c", nil, act("Open", "o/open")),
+				withDetail(item("d", nil, act("Open", "o/open")), "o/files"),
+			)
+		}},
+		"o/about": {run: func(args []string) spout.Outcome {
+			runs = append(runs, args[0])
+			return spout.Outcome{Kind: spout.ShowDetail, Text: "About " + args[0]}
+		}},
+	})
+	h.send(tea.WindowSizeMsg{Width: 100, Height: 12})
+	h.press("enter")
+	if !strings.Contains(h.m.View().Content, "About a") {
+		t.Errorf("the pane shows the detail of the Item under the cursor:\n%s", h.m.View().Content)
+	}
+	h.press("down", "up", "down")
+	if strings.Join(runs, " ") != "a b" {
+		t.Errorf("each detail runs once while its List lasts, runs = %v", runs)
+	}
+	h.press("down")
+	if v := h.m.View().Content; strings.Contains(v, "About") {
+		t.Errorf("an Item without a detail leaves the pane blank:\n%s", v)
+	}
+	h.press("down")
+	if v := h.m.View().Content; !strings.Contains(v, "o/files is not a @spout.output detail command") {
+		t.Errorf("a detail command that prints Items is an error:\n%s", v)
+	}
+
+	h.send(tea.WindowSizeMsg{Width: 60, Height: 12})
+	h.press("esc", "enter", "down")
+	if strings.Join(runs, " ") != "a b" || strings.Contains(h.m.View().Content, "│") {
+		t.Errorf("a narrow window shows no pane and runs no detail, runs = %v:\n%s", runs, h.m.View().Content)
+	}
+}
+
+func TestItemDetailStopsWhenCursorMoves(t *testing.T) {
+	h := newHarness(t, map[string]fakeCommand{
+		"o/files": {root: true, run: func([]string) spout.Outcome {
+			return list(
+				withDetail(item("a", nil, act("Open", "o/open")), "o/about", "a"),
+				withDetail(item("b", nil, act("Open", "o/open")), "o/about", "b"),
+			)
+		}},
+		"o/about": {run: func(args []string) spout.Outcome {
+			return spout.Outcome{Kind: spout.ShowDetail, Text: "About " + args[0]}
+		}},
+	})
+	h.send(tea.WindowSizeMsg{Width: 100, Height: 12})
+	h.press("enter")
+	h.hold = true
+	h.press("down")
+	first := h.m.detail
+	h.press("up")
+	if first == nil || h.m.detail != nil {
+		t.Fatalf("moving back to a shown detail stops the running one: %#v", h.m.detail)
+	}
+	h.release()
+	if _, ok := h.m.top().details[detailKey(first.step.items[1].Detail)]; ok {
+		t.Error("a stopped detail's late result is dropped")
+	}
+}

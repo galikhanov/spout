@@ -117,6 +117,7 @@ Headers sit in the comment block at the top of the `main` file, so any language 
 | `@spout.root [--confirm] [<title> [<action title>]]` | Listed on the root List with this title, which defaults to the command name. The action title, `Open` by default, is what Enter shows and what `--confirm` asks. Run with no arguments. |
 | `@spout.item <kind> <field>…` | Declares a kind of Item and its fields, in column order. Repeat for each kind. |
 | `@spout.action <kind> [--confirm] <title> <command> [<arg>…]` | Declares an action of a kind. Repeat for each action, in order. |
+| `@spout.detail <kind> <command> [<arg>…]` | Declares the detail of a kind, shown in a pane next to the List. At most one per kind. |
 | `@spout.output list\|detail\|toast\|hud` | Where Spout shows what the command prints. Defaults to `list`. |
 
 `@spout.output` names where the command's stdout goes:
@@ -144,7 +145,7 @@ Spout checks the headers at startup and shows warnings on the root List: unknown
 - Fields come first, in the order the kind lists them. Every remaining column is an argument.
 - One command can print several kinds, and one List can mix them. Kind names are local to the command that declares them.
 - Inside a column, `\t`, `\n` and `\\` are decoded, so escape real tabs and newlines. ANSI escapes are stripped from fields.
-- A line that does not match its kind (too few columns, too few arguments for its actions, an empty title, an undeclared kind) turns the whole output into an error Detail.
+- A line that does not match its kind (too few columns, too few arguments for its actions and detail, an empty title, an undeclared kind) turns the whole output into an error Detail.
 
 ## Actions
 
@@ -169,6 +170,19 @@ The value is split like a shell would split it, with `"…"`, `'…'` and backsl
 
 Confirmation belongs to the action, not the command: another List's action that runs `example/empty-trash` asks only if it is marked `--confirm` too.
 
+## Item detail
+
+A kind can declare a detail: a command that describes the Item under the cursor in a pane to the right of the List, like Raycast's `List.Item.Detail`. From [example/screenshots](examples/commands/example/screenshots/main.sh):
+
+```sh
+# @spout.item screenshot title subtitle accessories
+# @spout.detail screenshot example/screenshot-detail {1}
+```
+
+- `@spout.detail` reads like `@spout.action` without the flags and the title: a command and its arguments, with the same placeholders.
+- The command is a `@spout.output detail` command. The pane shows its text, or the image it prints: [example/screenshot-detail](examples/commands/example/screenshot-detail/main.sh) just runs `cat "$1"` on a PNG. For plain text, `spout/detail` works directly, such as `@spout.detail process spout/detail "PID {1}" "Path {2}"`.
+- Spout runs a detail once per Item while its List lasts, when the Item first comes under the cursor, and stops it if the cursor moves on first. The pane needs a window at least 72 columns wide; accessories make way for it.
+
 ## Running
 
 A command gets its input only from its arguments: root commands get none, others get what their action filled in, and stdin is `/dev/null`. Spout captures stdout and stderr.
@@ -176,7 +190,7 @@ A command gets its input only from its arguments: root commands get none, others
 | Exit | Output | Result |
 |---|---|---|
 | 0 | `list` | A List of the Items, or "No results" for empty output. |
-| 0 | `detail` | A Detail showing stdout. |
+| 0 | `detail` | A Detail showing stdout, or the image when stdout is a PNG, JPEG or GIF. |
 | 0 | `toast`, `hud` | The trimmed stdout is the message. |
 | ≠ 0 | any | A Detail showing stderr and the exit code. |
 
@@ -188,4 +202,6 @@ Built-ins are ordinary shell commands of the `spout` owner, shipped inside the b
 |---|---|
 | `spout/open <target>` | Opens a file, app or URL with `open` or `xdg-open`. Output `hud`. |
 | `spout/copy-to-clipboard <text>` | Copies the text, with OSC 52 as a fallback. Output `hud`. |
+| `spout/copy-file-to-clipboard <path>` | Copies a file: images as image data, other files as a file. Output `hud`. |
+| `spout/reveal <path>` | Shows a file selected in Finder or the Linux file manager. Output `hud`. |
 | `spout/detail <text>…` | Shows its arguments, one per line, in a Detail. Output `detail`. |

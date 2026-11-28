@@ -22,6 +22,8 @@ const (
 	// for anything but Items or text.
 	listChrome   = 4
 	detailChrome = 3
+	// minPaneWidth is the narrowest window that shows a List's detail pane.
+	minPaneWidth = 72
 )
 
 var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
@@ -37,7 +39,11 @@ func (m *Model) View() tea.View {
 	case listView:
 		search, x := m.searchBar(th, t, covered)
 		lines = append(lines, search, m.rule(th))
-		lines = append(lines, m.listLines(th, t, covered)...)
+		if m.showsPane(t) {
+			lines = append(lines, m.splitLines(th, t, covered)...)
+		} else {
+			lines = append(lines, m.listLines(th, t, covered, m.width, true)...)
+		}
 		if !covered && m.run == nil {
 			cursor = tea.NewCursor(x, 0)
 			cursor.Shape = tea.CursorBar
@@ -174,17 +180,85 @@ func (m *Model) listRows() int {
 	return max(1, m.height-listChrome-len(m.warnings()))
 }
 
-// listLines draws the warnings and the visible Items of List t. A List under
-// an ActionPanel or Alert is dimmed and shows no selection.
-func (m *Model) listLines(th theme, t *step, dimmed bool) []string {
+// showsPane reports whether List t has a detail pane, which needs an Item
+// with a detail and room for both.
+func (m *Model) showsPane(t *step) bool {
+	return t.kind == listView && t.hasDetail && m.width >= minPaneWidth
+}
+
+// paneSplit is the width of the List beside a detail pane; the pane takes
+// the rest but one column, for the rule between them.
+func (m *Model) paneSplit() int { return min(max(m.width*2/5, 30), 64) }
+
+// splitLines draws List t on the left and the detail of the Item under its
+// cursor on the right, as Raycast's List.Item.Detail does. Accessories make
+// way for the pane.
+func (m *Model) splitLines(th theme, t *step, dimmed bool) []string {
+	lw := m.paneSplit()
+	pw := m.width - lw - 1
+	rows := max(0, m.height-listChrome)
+	left := fillLines(m.listLines(th, t, dimmed, lw, false), rows)
+	right := fillLines(m.paneLines(th, t, pw, rows, dimmed), rows)
+	sep := fg(th.subtle).Render("│")
+	out := make([]string, rows)
+	for i := range out {
+		out[i] = fit(left[i], lw, lipgloss.NewStyle()) + ansi.ResetStyle + sep + right[i]
+	}
+	return out
+}
+
+// paneLines draws the detail of the Item under the cursor of List t, pw cells
+// wide and at most rows lines tall: its text, wrapped and cut at the bottom,
+// or its image, centred and as large as fits. Until its command finishes, or
+// for an Item with no detail, the pane is blank.
+func (m *Model) paneLines(th theme, t *step, pw, rows int, dimmed bool) []string {
+	it, ok := current(t)
+	if !ok || it.Detail == nil {
+		return nil
+	}
+	d := t.details[detailKey(it.Detail)]
+	if d == nil {
+		return nil
+	}
+	mx := m.margin()
+	cw, ch := max(1, pw-2*mx), max(0, rows-1)
+	pad := strings.Repeat(" ", mx)
+	out := []string{""}
+	if d.picture != nil {
+		for _, l := range d.picture.draw(cw, ch, m.dark, th.color) {
+			out = append(out, pad+strings.Repeat(" ", max(0, (cw-width(l))/2))+l)
+		}
+		return out
+	}
+	style := lipgloss.NewStyle()
+	switch {
+	case d.out.ExitCode != 0:
+		style = fg(th.danger)
+	case dimmed:
+		style = fg(th.subtle)
+	}
+	text := strings.NewReplacer("\r\n", "\n", "\r", "", "\t", "    ").Replace(m.clean(d.out.Text))
+	for _, l := range strings.Split(ansi.Wrap(ansi.Strip(text), cw, ""), "\n") {
+		if len(out) > ch {
+			break
+		}
+		out = append(out, pad+style.Render(l))
+	}
+	return out
+}
+
+// listLines draws the warnings and the visible Items of List t, w cells
+// wide, with or without their accessories. A List under an ActionPanel or
+// Alert is dimmed and shows no selection.
+func (m *Model) listLines(th theme, t *step, dimmed bool, w int, accessories bool) []string {
 	mx := m.margin()
 	pad := strings.Repeat(" ", mx)
 	var out []string
-	for _, w := range m.warnings() {
-		out = append(out, pad+fg(th.warn).Render("▲ ")+fg(th.muted).Render(ansi.Truncate(m.clean(w), m.width-2*mx-2, "…")))
+	for _, warning := range m.warnings() {
+		out = append(out, pad+fg(th.warn).Render("▲ ")+fg(th.muted).Render(ansi.Truncate(m.clean(warning), w-2*mx-2, "…")))
 	}
 	empty := func(text string) []string {
-		return append(out, "", lipgloss.PlaceHorizontal(m.width, lipgloss.Center, fg(th.muted).Render(text)))
+		return append(out, "", lipgloss.PlaceHorizontal(w, lipgloss.Center, fg(th.muted).Render(text)))
 	}
 	switch {
 	case len(t.items) == 0:
@@ -196,7 +270,7 @@ func (m *Model) listLines(th theme, t *step, dimmed bool) []string {
 	end := min(len(t.matches), t.offset+m.listRows())
 	for i := t.offset; i < end; i++ {
 		mt := t.matches[i]
-		out = append(out, m.row(t.items[mt.index], mt.highlight, i == t.cursor && !dimmed, look))
+		out = append(out, m.row(t.items[mt.index], mt.highlight, i == t.cursor && !dimmed, look, w, accessories))
 	}
 	return out
 }
@@ -245,9 +319,9 @@ func (m *Model) rowLook(th theme, dimmed bool) rowLook {
 	return rowLook{normal: normal, selected: selected}
 }
 
-// row draws one Item: its title with matched characters highlighted, its
-// subtitle, and its accessories against the right edge.
-func (m *Model) row(it spout.Item, hl []int, selected bool, look rowLook) string {
+// row draws one Item, w cells wide: its title with matched characters
+// highlighted, its subtitle, and its accessories against the right edge.
+func (m *Model) row(it spout.Item, hl []int, selected bool, look rowLook, w int, accessories bool) string {
 	s := look.normal
 	if selected {
 		s = look.selected
@@ -257,10 +331,10 @@ func (m *Model) row(it spout.Item, hl []int, selected bool, look rowLook) string
 		left += s.pad.Render("  ") + s.subtitle.Render(m.clean(it.Subtitle))
 	}
 	right := ""
-	if it.Accessories != "" {
+	if it.Accessories != "" && accessories {
 		right = s.accessory.Render(m.clean(it.Accessories))
 	}
-	inner := m.width - width(s.prefix) - width(s.suffix)
+	inner := w - width(s.prefix) - width(s.suffix)
 	return s.prefix + spread(left, right, inner, s.pad) + s.suffix
 }
 
@@ -271,8 +345,13 @@ func (m *Model) detailWidth() int {
 
 func (m *Model) detailRows() int { return max(1, m.height-detailChrome) }
 
-// detailLines is t's text wrapped to the Detail width.
+// detailLines is t's text wrapped to the Detail width, or its image drawn as
+// large as fits on screen.
 func (m *Model) detailLines(t *step) []string {
+	if t.image != nil {
+		th := newTheme(m.dark, m.profile)
+		return t.image.draw(m.detailWidth(), m.detailRows(), m.dark, th.color)
+	}
 	text := strings.NewReplacer("\r\n", "\n", "\r", "", "\t", "    ").Replace(m.clean(t.text))
 	return strings.Split(ansi.Wrap(text, m.detailWidth(), ""), "\n")
 }

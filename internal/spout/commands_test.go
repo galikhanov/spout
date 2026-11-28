@@ -7,6 +7,19 @@ import (
 	"testing"
 )
 
+// TestMain points the cache, where the built-ins are written, at a temporary
+// folder.
+func TestMain(m *testing.M) {
+	cache, err := os.MkdirTemp("", "spout-cache-")
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv("XDG_CACHE_HOME", cache)
+	code := m.Run()
+	os.RemoveAll(cache)
+	os.Exit(code)
+}
+
 func writeScript(t *testing.T, dir, rel, body string) {
 	t.Helper()
 	path := filepath.Join(dir, rel)
@@ -41,6 +54,9 @@ func TestDiscover(t *testing.T) {
 	writeScript(t, dir, "jane/silent/main.sh", "")
 	writeScript(t, dir, "jane/loud/main.sh", "# @spout.final\n# @spout.item x title\n# @spout.action x Show spout/detail\n")
 	writeScript(t, dir, "jane/odd/main.sh", "# @spout.final sideways\n")
+	writeScript(t, dir, "jane/readme/main.sh", "# @spout.detail\n")
+	writeScript(t, dir, "jane/both/main.sh", "# @spout.final\n# @spout.detail\n")
+	writeScript(t, dir, "jane/wordy/main.sh", "# @spout.detail\n# @spout.item x title\n# @spout.action x Show spout/detail\n")
 	writeScript(t, dir, "jane/two/main.sh", "")
 	writeScript(t, dir, "jane/two/main.py", "")
 	writeScript(t, dir, "jane/empty/helper.sh", "")
@@ -85,7 +101,21 @@ func TestDiscover(t *testing.T) {
 	if c := reg.Commands["jane/odd"]; c == nil || !c.Final || c.Then != Hide {
 		t.Errorf("jane/odd = %#v", c)
 	}
-	if len(reg.Commands) != 7 {
+	if c := reg.Commands["jane/readme"]; c == nil || !c.Detail {
+		t.Errorf("jane/readme = %#v", c)
+	}
+	if c := reg.Commands["jane/both"]; c == nil || c.Detail || !c.Final {
+		t.Errorf("jane/both = %#v", c)
+	}
+	if c := reg.Commands["jane/wordy"]; c == nil || !c.Detail || len(c.Items) != 0 {
+		t.Errorf("jane/wordy = %#v", c)
+	}
+	for _, b := range []string{OpenCommand, CopyCommand, DetailCommand} {
+		if reg.Commands[b] == nil {
+			t.Errorf("built-in %s is missing", b)
+		}
+	}
+	if len(reg.Commands) != 13 {
 		t.Errorf("commands = %v", reg.Commands)
 	}
 
@@ -110,6 +140,8 @@ func TestDiscover(t *testing.T) {
 		"unknown header @spout.actions",
 		"jane/silent: declares no @spout.item",
 		"jane/loud: a final command prints no Items",
+		"jane/both: a final command shows no Detail",
+		"jane/wordy: a @spout.detail command prints no Items",
 	} {
 		if !strings.Contains(warnings, want) {
 			t.Errorf("warnings missing %q:\n%s", want, warnings)

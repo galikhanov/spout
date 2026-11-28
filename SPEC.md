@@ -146,7 +146,7 @@ The first action of a kind is its primary action, run with Enter. The second, if
 - A command is a folder, `<owner>/<command>/`. Spout runs the executable file in it named `main`, with any extension or none, so it needs a shebang and the executable bit. A folder with no `main` file, or with more than one, is skipped with a warning.
 - Everything else in a command folder belongs to that command, such as data files and helper scripts. Commands do not share files.
 - Files directly in an owner folder, and hidden files and folders anywhere, are ignored.
-- The `spout` owner is reserved for built-ins. A folder `commands/spout/` is ignored, and Spout warns about it.
+- The `spout` owner is reserved for built-ins, which ship inside the binary (see *Built-ins*). A folder `commands/spout/` is ignored, and Spout warns about it.
 - Actions always use full names. `gh-pr` inside `jane/gh-repo` does not resolve to `jane/gh-pr`.
 
 ### Headers
@@ -157,8 +157,9 @@ Headers are read from the top of the `main` file, the header block. It ends at t
 |---|---|
 | `@spout.start` | Listed on the root List. Run with no arguments. |
 | `@spout.title <text>` | The title of its Item on the root List. Defaults to the command name. |
-| `@spout.item <kind> <field>…` | Declares one kind of Item this command prints: its name and its fields, in column order. A kind name uses `a-z`, `0-9` and `-`. Repeat the header for each kind. Required unless the command is final. |
+| `@spout.item <kind> <field>…` | Declares one kind of Item this command prints: its name and its fields, in column order. A kind name uses `a-z`, `0-9` and `-`. Repeat the header for each kind. Required unless the command is final or `@spout.detail`. |
 | `@spout.action <kind> …` | Declares one action of a kind (see *Actions*). Repeat it for each action, in order. Every kind needs at least one. |
+| `@spout.detail` | Prints text to show in a Detail instead of Items. |
 | `@spout.final [hide\|return]` | Finishes the chain instead of printing Items. The value says where Spout goes next and defaults to `hide` (see *After a final command*). |
 
 At startup Spout warns, on the root List, about the following. The declaration a warning is about is ignored:
@@ -167,7 +168,8 @@ At startup Spout warns, on the root List, about the following. The declaration a
 - `@spout.item` declarations that are malformed, repeat a kind, name an unknown field or leave out `title`,
 - `@spout.action` declarations that are malformed, name an undeclared kind, use an unknown flag or placeholder, or use a field their kind does not declare,
 - kinds with no action, which are dropped,
-- commands that are not final and declare no kinds, and final commands that declare some,
+- commands that are neither final nor `@spout.detail` and declare no kinds, and final or `@spout.detail` commands that declare some,
+- `@spout.detail` on a final command,
 - any command an action runs that is not installed.
 
 Together, the `@spout.action` headers form the dependency graph of the installed commands.
@@ -179,6 +181,7 @@ Spout runs the command's `main` file with its arguments and captures stdout and 
 | Exit | Command | Output | Result |
 |---|---|---|---|
 | 0 | final | anything | The trimmed stdout is the result message. Spout goes where `@spout.final` says. |
+| 0 | `@spout.detail` | anything | A Detail showing stdout, without its trailing newlines. |
 | 0 | not final | Items only, all of declared kinds | A List of those Items. |
 | 0 | not final | Items of kinds it does not declare | Detail listing the undeclared kinds. |
 | 0 | not final | empty | A List showing the EmptyView "No results". |
@@ -248,7 +251,7 @@ The actions of the Item under the cursor, in a box over the bottom right of the 
 
 ### Detail
 
-Full-screen plain text: the text of `spout/detail`, an error, or the message about a missing start command.
+Full-screen plain text: the output of a `@spout.detail` command such as `spout/detail`, an error, or the message about a missing start command.
 
 | Key | Does |
 |---|---|
@@ -266,17 +269,22 @@ A message shown in place of the breadcrumb for about 3 seconds. It is how a `ret
 
 ## Built-ins
 
-| Command | Does | Then |
+Built-ins are ordinary commands of the `spout` owner, written in shell like any other. They ship inside the `spout` binary, and at startup Spout writes them to its cache, once per version of their files, and loads them with the installed commands.
+
+| Command | Does | Header |
 |---|---|---|
-| `spout/open <target>` | Opens a file, app or URL with `open` on macOS or `xdg-open` on Linux. | `hide` |
-| `spout/copy-to-clipboard <text>` | Copies the text with `pbcopy`, `wl-copy` or `xclip`, falling back to OSC 52. | `hide`, with the message "Copied to the clipboard" |
-| `spout/detail <text>…` | Shows its arguments, one per line, in a Detail. | — |
+| `spout/open <target>` | Opens a file, app or URL with `open` on macOS or `xdg-open` on Linux. | `@spout.final` |
+| `spout/copy-to-clipboard <text>` | Copies the text with `pbcopy`, `wl-copy` or `xclip`, falling back to OSC 52. Its message is "Copied to the clipboard". | `@spout.final` |
+| `spout/detail <text>…` | Shows its arguments, one per line, in a Detail. | `@spout.detail` |
+
+The root List is not a command. Spout builds it from the start commands it found.
 
 ## Implementation
 
 - Written in Go, built as a single binary called `spout`, and released under the MIT license.
 - The UI uses Bubble Tea and Lip Gloss; matching uses `github.com/sahilm/fuzzy`.
 - Reads commands from `~/.config/spout/commands/`, or from `$XDG_CONFIG_HOME/spout/commands/` when that variable is set.
+- Writes the built-ins to `builtins/<hash>/` in its cache folder: `$XDG_CACHE_HOME/spout/` when that variable is set, otherwise the system's, such as `~/Library/Caches/spout/` on macOS. The hash names the version of their files, so a newer binary never runs an older copy. The built-ins' sources live in `internal/spout/builtins/`.
 - The examples in this repository live in `examples/commands/example/`, so linking `~/.config/spout/commands` to `examples/commands` installs them.
 
 ## Parked
@@ -299,6 +307,7 @@ These are deliberately out of v1. Each can be added later without breaking exist
 - **External tools** such as `gh` or `qalc`, declared and checked before running.
 - **Caching and generated data.**
 - **Root List:** showing a command's Items directly on the root List, for example apps.
+- **Final start commands as Raycast-style commands:** a start command that is itself final, such as `example/lock-screen` or `example/empty-trash`, is run straight from the root List, as Raycast runs System commands from root search. This would replace menus of verbs like `example/system`, where every Item is an operation and one command dispatches on its argument. It needs two things the root List lacks: a subtitle for a start command, such as "currently on", and a way for a start command to ask for confirmation before it runs.
 - **Interactive commands:** an `@spout.tty` header that hands the terminal to the command uncaptured, so it can prompt or run `ssh`/`vim`. Such a command still gets its input through arguments.
 - **Clipboard history.**
 - **The macOS app:** SwiftTerm terminal view, global hotkey and floating panel. It starts `spout` through the user's login shell so `PATH` matches their terminal.

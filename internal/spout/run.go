@@ -15,7 +15,8 @@ type OutcomeKind int
 const (
 	// ShowList opens a List over Outcome.Items, which may be empty.
 	ShowList OutcomeKind = iota
-	// ShowDetail shows Outcome.Text. Closing it exits with Outcome.ExitCode.
+	// ShowDetail shows Outcome.Text, the output of a @spout.detail command or
+	// an error. Closing it exits with Outcome.ExitCode.
 	ShowDetail
 	// Finish ends the chain. Outcome.Then says where to go next, and
 	// Outcome.Message is the command's result message.
@@ -36,12 +37,9 @@ type Outcome struct {
 
 const maxInvalidLinesShown = 10
 
-// Execute runs the named command, or built-in, with args and interprets its
-// result. Canceling ctx kills the command.
+// Execute runs the named command with args and interprets its result.
+// Canceling ctx kills the command.
 func Execute(ctx context.Context, reg *Registry, name string, args []string) Outcome {
-	if strings.HasPrefix(name, builtinOwner+"/") {
-		return runBuiltin(name, args)
-	}
 	cmd, ok := reg.Commands[name]
 	if !ok {
 		return failure("no command %s", name)
@@ -73,6 +71,9 @@ func runCommand(ctx context.Context, cmd *Command, args []string) Outcome {
 	}
 	if cmd.Final {
 		return Outcome{Kind: Finish, Then: cmd.Then, Message: strings.TrimSpace(stdout.String())}
+	}
+	if cmd.Detail {
+		return Outcome{Kind: ShowDetail, Text: strings.TrimRight(stdout.String(), "\n")}
 	}
 	items, invalid, undeclared := parseOutput(stdout.String(), cmd.Items)
 	if len(undeclared) > 0 {

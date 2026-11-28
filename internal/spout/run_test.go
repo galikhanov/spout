@@ -17,6 +17,7 @@ func TestExecute(t *testing.T) {
 	writeScript(t, dir, "t/few-args/main.sh", "# @spout.item note title\n# @spout.action note Show spout/detail {2}\n"+`printf 'note\ta\tx\n'`+"\n")
 	writeScript(t, dir, "t/empty/main.sh", "# @spout.item note title\n# @spout.action note Show spout/detail\n")
 	writeScript(t, dir, "t/noisy/main.sh", "# @spout.item note title\n# @spout.action note Show spout/detail\necho 'Switched to branch main'\n")
+	writeScript(t, dir, "t/readme/main.sh", "# @spout.detail\nprintf 'About %s\\n\\n' \"$1\"\n")
 	writeScript(t, dir, "t/broken/main.sh", "echo oops >&2; exit 3\n")
 	writeScript(t, dir, "t/done/main.sh", "# @spout.final return\necho '  Killed it  '\n")
 	writeScript(t, dir, "t/quiet/main.sh", "# @spout.final\n")
@@ -55,6 +56,10 @@ func TestExecute(t *testing.T) {
 		t.Errorf("noisy: %#v", out)
 	}
 
+	if out := Execute(ctx, reg, "t/readme", []string{"sleep"}); out.Kind != ShowDetail || out.ExitCode != 0 || out.Text != "About sleep" {
+		t.Errorf("detail: %#v", out)
+	}
+
 	if out := Execute(ctx, reg, "t/broken", nil); out.Kind != ShowDetail || !strings.Contains(out.Text, "exit status 3") || !strings.Contains(out.Text, "oops") {
 		t.Errorf("broken: %#v", out)
 	}
@@ -84,15 +89,32 @@ func TestExecute(t *testing.T) {
 }
 
 func TestBuiltins(t *testing.T) {
-	reg := &Registry{Commands: map[string]*Command{}}
+	reg, err := Discover(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range reg.Warnings {
+		t.Errorf("warning: %s", w)
+	}
 	ctx := context.Background()
-	if out := Execute(ctx, reg, DetailCommand, []string{"a", "b"}); out.Kind != ShowDetail || out.Text != "a\nb" {
+	if out := Execute(ctx, reg, DetailCommand, []string{"a", "b c"}); out.Kind != ShowDetail || out.Text != "a\nb c" {
 		t.Errorf("detail: %#v", out)
 	}
-	if out := Execute(ctx, reg, OpenCommand, nil); out.Kind != ShowDetail || out.ExitCode != 1 {
+	if out := Execute(ctx, reg, OpenCommand, nil); out.Kind != ShowDetail || out.ExitCode != 1 || !strings.Contains(out.Text, "needs a target") {
 		t.Errorf("open without target: %#v", out)
 	}
-	if out := Execute(ctx, reg, "spout/nope", nil); out.Kind != ShowDetail || out.ExitCode != 1 {
-		t.Errorf("unknown built-in: %#v", out)
+	if out := Execute(ctx, reg, CopyCommand, nil); out.Kind != ShowDetail || out.ExitCode != 1 || !strings.Contains(out.Text, "needs a text") {
+		t.Errorf("copy without text: %#v", out)
+	}
+	if c := reg.Commands[OpenCommand]; c == nil || !c.Final || c.Then != Hide {
+		t.Errorf("spout/open = %#v", c)
+	}
+
+	again, err := Discover(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Commands[DetailCommand].Path != reg.Commands[DetailCommand].Path {
+		t.Error("the built-ins are written to the cache once and reused")
 	}
 }

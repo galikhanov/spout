@@ -21,6 +21,9 @@ type Command struct {
 	Title string
 	Start bool
 	Final bool
+	// Detail marks a command whose output is text to show in a Detail,
+	// rather than Items.
+	Detail bool
 	// Then says where Spout goes after this command finishes. Only meaningful
 	// when Final is set.
 	Then FinalMode
@@ -79,13 +82,16 @@ func CommandsDir() (string, error) {
 	return filepath.Join(home, ".config", "spout", "commands"), nil
 }
 
-// Discover loads the commands in dir, laid out as <owner>/<command>/main.*.
-// Problems with individual files become warnings rather than errors.
+// Discover loads the built-in commands and the commands in dir, laid out as
+// <owner>/<command>/main.*. Problems with individual files become warnings
+// rather than errors.
 func Discover(dir string) (*Registry, error) {
 	reg := &Registry{Commands: map[string]*Command{}}
+	reg.addBuiltins()
 	owners, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		reg.warn("commands directory %s does not exist", dir)
+		reg.checkReferences()
 		return reg, nil
 	}
 	if err != nil {
@@ -209,6 +215,8 @@ func (r *Registry) add(name, dir string) {
 			default:
 				r.warn("%s: unknown @spout.final value %q, using hide", name, h.value)
 			}
+		case "detail":
+			cmd.Detail = true
 		case "item":
 			if spec, ok := r.parseItemSpec(name, h.value); ok {
 				if cmd.Kind(spec.Kind) != nil {
@@ -238,10 +246,18 @@ func (r *Registry) add(name, dir string) {
 	}
 	cmd.Items = kinds
 	switch {
+	case cmd.Final && cmd.Detail:
+		r.warn("%s: a final command shows no Detail, @spout.detail is ignored", name)
+		cmd.Detail = false
+	case cmd.Detail && len(cmd.Items) > 0:
+		r.warn("%s: a @spout.detail command prints no Items, its @spout.item headers are ignored", name)
+		cmd.Items = nil
+	}
+	switch {
 	case cmd.Final && len(cmd.Items) > 0:
 		r.warn("%s: a final command prints no Items, its @spout.item headers are ignored", name)
 		cmd.Items = nil
-	case !cmd.Final && len(cmd.Items) == 0:
+	case !cmd.Final && !cmd.Detail && len(cmd.Items) == 0:
 		r.warn("%s: declares no @spout.item, so any Item it prints is an error", name)
 	}
 	r.Commands[name] = cmd
@@ -358,9 +374,6 @@ func (r *Registry) checkReferences() {
 
 // Exists reports whether name is a built-in or an installed command.
 func (r *Registry) Exists(name string) bool {
-	if _, ok := builtins[name]; ok {
-		return true
-	}
 	_, ok := r.Commands[name]
 	return ok
 }

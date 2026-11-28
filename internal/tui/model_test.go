@@ -43,13 +43,19 @@ func newHarness(t *testing.T, cmds map[string]fakeCommand) *harness {
 		return nil
 	}
 	h.m.execute = func(_ context.Context, name string, args []string) spout.Outcome {
-		if strings.HasPrefix(name, "spout/") {
-			return spout.Execute(context.Background(), reg, name, args)
+		if name == spout.DetailCommand {
+			return fakeDetail(args)
 		}
 		return cmds[name].run(args)
 	}
 	h.send(tea.WindowSizeMsg{Width: 80, Height: 12})
 	return h
+}
+
+// fakeDetail stands in for the spout/detail built-in, which the test
+// registry does not install.
+func fakeDetail(args []string) spout.Outcome {
+	return spout.Outcome{Kind: spout.ShowDetail, Text: strings.Join(args, "\n")}
 }
 
 func (h *harness) send(msg tea.Msg) {

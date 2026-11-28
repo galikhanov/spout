@@ -138,8 +138,8 @@ func runViewCase(t *testing.T, c viewCase) {
 	}
 	m := New(reg, "/commands")
 	m.execute = func(ctx context.Context, name string, args []string) spout.Outcome {
-		if strings.HasPrefix(name, "spout/") {
-			return spout.Execute(ctx, reg, name, args)
+		if name == spout.DetailCommand {
+			return fakeDetail(args)
 		}
 		return cmds[name].run(args)
 	}

@@ -1,99 +1,125 @@
 package spout
 
 import (
-	"encoding/base64"
+	"crypto/sha256"
+	"embed"
+	"encoding/hex"
 	"fmt"
+	"io/fs"
 	"os"
-	"os/exec"
-	"runtime"
-	"strings"
+	"path"
+	"path/filepath"
 )
 
-// Built-in commands, owned by the reserved spout owner.
+// Built-in commands, owned by the reserved spout owner. They are ordinary
+// commands whose files ship inside the binary.
 const (
-	OpenCommand = "spout/open"
-	CopyCommand = "spout/copy-to-clipboard"
-	// DetailCommand shows its arguments, one per line, in a Detail.
+	OpenCommand   = "spout/open"
+	CopyCommand   = "spout/copy-to-clipboard"
 	DetailCommand = "spout/detail"
 )
 
-var builtins = map[string]bool{OpenCommand: true, CopyCommand: true, DetailCommand: true}
+//go:embed builtins
+var builtinFiles embed.FS
 
-func runBuiltin(name string, args []string) Outcome {
-	switch name {
-	case OpenCommand:
-		if len(args) == 0 || args[0] == "" {
-			return failure("%s needs a target argument", name)
-		}
-		if err := openTarget(args[0]); err != nil {
-			return failure("%s %s: %v", name, args[0], err)
-		}
-		return Outcome{Kind: Finish, Then: Hide}
-	case CopyCommand:
-		if len(args) == 0 {
-			return failure("%s needs a text argument", name)
-		}
-		if err := copyText(args[0]); err != nil {
-			return failure("%s: %v", name, err)
-		}
-		return Outcome{Kind: Finish, Then: Hide, Message: "Copied to the clipboard"}
-	case DetailCommand:
-		return Outcome{Kind: ShowDetail, Text: strings.Join(args, "\n")}
+// CacheDir returns $XDG_CACHE_HOME/spout, defaulting to the system cache
+// folder, such as ~/Library/Caches on macOS.
+func CacheDir() (string, error) {
+	if x := os.Getenv("XDG_CACHE_HOME"); x != "" {
+		return filepath.Join(x, "spout"), nil
 	}
-	return failure("no built-in command %s", name)
-}
-
-func openTarget(target string) error {
-	opener := "xdg-open"
-	if runtime.GOOS == "darwin" {
-		opener = "open"
-	}
-	out, err := exec.Command(opener, target).CombinedOutput()
+	dir, err := os.UserCacheDir()
 	if err != nil {
-		if msg := strings.TrimSpace(string(out)); msg != "" {
-			return fmt.Errorf("%w: %s", err, msg)
-		}
-		return err
+		return "", err
 	}
-	return nil
+	return filepath.Join(dir, "spout"), nil
 }
 
-func copyText(text string) error {
-	for _, argv := range clipboardCommands() {
-		if _, err := exec.LookPath(argv[0]); err != nil {
-			continue
+// builtinsDir writes the embedded built-ins to the cache, once per version of
+// their files, and returns the folder that holds the spout owner. Each version
+// gets its own folder, named by a hash of the files, so a newer binary never
+// runs an older copy and a copy in use is never rewritten.
+func builtinsDir() (string, error) {
+	cache, err := CacheDir()
+	if err != nil {
+		return "", err
+	}
+	sum, err := builtinsHash()
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(cache, "builtins", sum)
+	if isDir(dir) {
+		return dir, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+		return "", err
+	}
+	// Write to a fresh folder and rename it into place, so another Spout
+	// starting at the same moment never sees a half-written copy.
+	tmp, err := os.MkdirTemp(filepath.Dir(dir), sum+".tmp-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(tmp)
+	err = fs.WalkDir(builtinFiles, "builtins", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || p == "builtins" {
+			return err
 		}
-		c := exec.Command(argv[0], argv[1:]...)
-		c.Stdin = strings.NewReader(text)
-		if out, err := c.CombinedOutput(); err != nil {
-			return fmt.Errorf("%s: %w: %s", argv[0], err, strings.TrimSpace(string(out)))
+		target := filepath.Join(tmp, filepath.FromSlash(p[len("builtins/"):]))
+		if d.IsDir() {
+			return os.Mkdir(target, 0o755)
 		}
+		data, err := builtinFiles.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		// Embedded files lose their mode, and every built-in file is a script.
+		return os.WriteFile(target, data, 0o755)
+	})
+	if err != nil {
+		return "", err
+	}
+	if err := os.Rename(tmp, dir); err != nil && !isDir(dir) {
+		return "", err
+	}
+	return dir, nil
+}
+
+// builtinsHash identifies this version of the embedded files.
+func builtinsHash() (string, error) {
+	h := sha256.New()
+	err := fs.WalkDir(builtinFiles, "builtins", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := builtinFiles.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(h, "%s\x00%d\x00", p, len(data))
+		h.Write(data)
 		return nil
-	}
-	return copyOSC52(text)
-}
-
-func clipboardCommands() [][]string {
-	if runtime.GOOS == "darwin" {
-		return [][]string{{"pbcopy"}}
-	}
-	var cmds [][]string
-	if os.Getenv("WAYLAND_DISPLAY") != "" {
-		cmds = append(cmds, []string{"wl-copy"})
-	}
-	if os.Getenv("DISPLAY") != "" {
-		cmds = append(cmds, []string{"xclip", "-selection", "clipboard"})
-	}
-	return cmds
-}
-
-// copyOSC52 asks the terminal itself to set the clipboard, which also works over SSH.
-func copyOSC52(text string) error {
-	tty, err := os.OpenFile("/dev/tty", os.O_WRONLY, 0)
+	})
 	if err != nil {
-		return fmt.Errorf("no clipboard tool found and no terminal for OSC 52: %w", err)
+		return "", err
 	}
-	defer tty.Close()
-	_, err = fmt.Fprintf(tty, "\x1b]52;c;%s\a", base64.StdEncoding.EncodeToString([]byte(text)))
-	return err
+	return hex.EncodeToString(h.Sum(nil))[:16], nil
+}
+
+// addBuiltins registers the commands of the spout owner from the cache.
+func (r *Registry) addBuiltins() {
+	dir, err := builtinsDir()
+	if err != nil {
+		r.warn("built-in commands are unavailable: %v", err)
+		return
+	}
+	cmds, err := fs.ReadDir(builtinFiles, path.Join("builtins", builtinOwner))
+	if err != nil {
+		r.warn("built-in commands are unavailable: %v", err)
+		return
+	}
+	for _, c := range cmds {
+		r.add(builtinOwner+"/"+c.Name(), filepath.Join(dir, builtinOwner, c.Name()))
+	}
 }

@@ -24,6 +24,9 @@ type Command struct {
 	// Detail marks a command whose output is text to show in a Detail,
 	// rather than Items.
 	Detail bool
+	// Confirm asks, with an Alert titled by Title, before the command runs,
+	// whichever List or action runs it.
+	Confirm bool
 	// Then says where Spout goes after this command finishes. Only meaningful
 	// when Final is set.
 	Then FinalMode
@@ -217,6 +220,8 @@ func (r *Registry) add(name, dir string) {
 			}
 		case "detail":
 			cmd.Detail = true
+		case "confirm":
+			cmd.Confirm = true
 		case "item":
 			if spec, ok := r.parseItemSpec(name, h.value); ok {
 				if cmd.Kind(spec.Kind) != nil {

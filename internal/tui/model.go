@@ -66,12 +66,14 @@ type step struct {
 	picked *spout.Item
 
 	// overlay is the ActionPanel or Alert open over this List, about
-	// overlayItem. The panel has its own cursor; the Alert asks to run confirm.
+	// overlayItem. The panel has its own cursor; the Alert asks whether to
+	// run confirm, with the title alertTitle.
 	overlay     overlayKind
 	overlayItem spout.Item
 	panelCursor int
 	panelOffset int
 	confirm     spout.Action
+	alertTitle  string
 
 	text     string
 	exitCode int
@@ -417,17 +419,30 @@ func (m *Model) alertKey(k string) tea.Cmd {
 }
 
 // runAction runs action a of Item it, picked from the top List. An action
-// marked to confirm first opens an Alert, unless the Alert is what asks.
+// that asks first opens an Alert, unless the Alert is what asks.
 func (m *Model) runAction(it spout.Item, a spout.Action) tea.Cmd {
 	t := m.top()
-	if a.Confirm && t.overlay != alertOverlay {
+	if title, ask := m.confirmTitle(a); ask && t.overlay != alertOverlay {
 		m.leave()
-		t.overlay, t.overlayItem, t.confirm = alertOverlay, it, a
+		t.overlay, t.overlayItem, t.confirm, t.alertTitle = alertOverlay, it, a, title
 		return nil
 	}
 	t.overlay = noOverlay
 	t.picked = &it
 	return m.start(&running{kind: pushRun, name: a.Command, picked: it}, a.Command, a.Args)
+}
+
+// confirmTitle says whether a asks before it runs, and with which title: the
+// action's own when it is marked --confirm, or else its command's title when
+// the command has @spout.confirm.
+func (m *Model) confirmTitle(a spout.Action) (string, bool) {
+	if a.Confirm {
+		return a.Title, true
+	}
+	if c := m.reg.Commands[a.Command]; c != nil && c.Confirm {
+		return c.Title, true
+	}
+	return "", false
 }
 
 func (m *Model) pop() tea.Cmd {

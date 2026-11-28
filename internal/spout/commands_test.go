@@ -50,7 +50,7 @@ func TestDiscover(t *testing.T) {
 		"// @spout.action pr \"Show spout/detail\n"+
 		"// @spout.action pr Show gh-pr\n"+
 		"// @spout.actions\n")
-	writeScript(t, dir, "jane/gh-close/main.sh", "# @spout.final return\n")
+	writeScript(t, dir, "jane/gh-close/main.sh", "# @spout.final return\n# @spout.confirm\n")
 	writeScript(t, dir, "jane/silent/main.sh", "")
 	writeScript(t, dir, "jane/loud/main.sh", "# @spout.final\n# @spout.item x title\n# @spout.action x Show spout/detail\n")
 	writeScript(t, dir, "jane/odd/main.sh", "# @spout.final sideways\n")
@@ -95,7 +95,7 @@ func TestDiscover(t *testing.T) {
 	if c := reg.Commands["jane/loud"]; c == nil || len(c.Items) != 0 {
 		t.Errorf("jane/loud = %#v", c)
 	}
-	if c := reg.Commands["jane/gh-close"]; c == nil || !c.Final || c.Then != Return {
+	if c := reg.Commands["jane/gh-close"]; c == nil || !c.Final || c.Then != Return || !c.Confirm {
 		t.Errorf("jane/gh-close = %#v", c)
 	}
 	if c := reg.Commands["jane/odd"]; c == nil || !c.Final || c.Then != Hide {

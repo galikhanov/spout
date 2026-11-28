@@ -24,7 +24,6 @@ func TestExamples(t *testing.T) {
 	}
 	if runtime.GOOS == "darwin" {
 		runs["example/process-list"] = nil
-		runs["example/system"] = nil
 	}
 	for name, args := range runs {
 		out := Execute(context.Background(), reg, name, args)

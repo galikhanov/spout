@@ -26,15 +26,15 @@ type harness struct {
 
 // fakeCommand is a command of the test registry: its outcome for given args.
 type fakeCommand struct {
-	start bool
-	run   func(args []string) spout.Outcome
+	start, confirm bool
+	run            func(args []string) spout.Outcome
 }
 
 func newHarness(t *testing.T, cmds map[string]fakeCommand) *harness {
 	t.Helper()
 	reg := &spout.Registry{Commands: map[string]*spout.Command{}}
 	for name, c := range cmds {
-		reg.Commands[name] = &spout.Command{Name: name, Title: name, Start: c.start}
+		reg.Commands[name] = &spout.Command{Name: name, Title: name, Start: c.start, Confirm: c.confirm}
 	}
 	h := &harness{t: t}
 	h.m = New(reg, "/commands")
@@ -327,6 +327,28 @@ func TestConfirm(t *testing.T) {
 	}
 	if h.selected() != "beta" {
 		t.Errorf("selected = %q, want beta", h.selected())
+	}
+}
+
+func TestConfirmCommand(t *testing.T) {
+	emptied := false
+	h := newHarness(t, map[string]fakeCommand{
+		"o/trash": {start: true, confirm: true, run: func([]string) spout.Outcome {
+			emptied = true
+			return spout.Outcome{Kind: spout.Finish, Then: spout.Hide, Message: "Trash emptied"}
+		}},
+	})
+	h.press("enter")
+	if h.m.top().overlay != alertOverlay || !strings.Contains(h.m.View().Content, "o/trash?") {
+		t.Fatalf("a @spout.confirm start command asks first, titled by the command:\n%s", h.m.View().Content)
+	}
+	h.press("esc")
+	if emptied || h.m.top().overlay != noOverlay || h.quit {
+		t.Fatal("Esc cancels and stays on the root List")
+	}
+	h.press("enter", "enter")
+	if !emptied || !h.quit || h.m.Message() != "Trash emptied" {
+		t.Errorf("confirming runs it: emptied %v, quit %v, message %q", emptied, h.quit, h.m.Message())
 	}
 }
 

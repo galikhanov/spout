@@ -114,7 +114,7 @@ An action is what an Item does: a title, the command it runs and that command's 
 ```
 
 - The value is split into words like a shell would: words are separated by spaces, `"…"` and `'…'` quote, and a backslash escapes the next character outside single quotes. Nothing is expanded.
-- `--confirm` asks before running the action, with an Alert titled by the action's title (see *Alert*). It is for actions that cannot be undone, such as Force quit.
+- `--confirm` asks before running the action, with an Alert titled by the action's title (see *Alert*). It is for actions that cannot be undone, such as Force quit. A command that cannot be undone whatever runs it declares `@spout.confirm` instead.
 - `<command>` is the full name of a command or a built-in.
 - The title and the arguments are templates, filled in from the Item:
 
@@ -160,6 +160,7 @@ Headers are read from the top of the `main` file, the header block. It ends at t
 | `@spout.item <kind> <field>…` | Declares one kind of Item this command prints: its name and its fields, in column order. A kind name uses `a-z`, `0-9` and `-`. Repeat the header for each kind. Required unless the command is final or `@spout.detail`. |
 | `@spout.action <kind> …` | Declares one action of a kind (see *Actions*). Repeat it for each action, in order. Every kind needs at least one. |
 | `@spout.detail` | Prints text to show in a Detail instead of Items. |
+| `@spout.confirm` | Asks before the command runs, from the root List or from any action, with an Alert titled by its `@spout.title`. |
 | `@spout.final [hide\|return]` | Finishes the chain instead of printing Items. The value says where Spout goes next and defaults to `hide` (see *After a final command*). |
 
 At startup Spout warns, on the root List, about the following. The declaration a warning is about is ignored:
@@ -203,7 +204,7 @@ In the CLI, `hide` is an exit because the macOS app will run the CLI in a termin
 
 ## Navigation
 
-- Spout keeps a navigation stack. The first view is the root List: an Item for every `@spout.start` command, titled with its `@spout.title`, with one action, Open.
+- Spout keeps a navigation stack. The first view is the root List: an Item for every `@spout.start` command, titled with its `@spout.title`, with one action, Open. A start command that is final runs straight from it, as Raycast runs commands from root search: `example/lock-screen` locks the screen on Enter.
 - Running an action whose command prints Items, or shows a Detail, pushes the result. The Item's title is added to the breadcrumb.
 - **Esc** pops back to the previous view and shows it exactly as it was: the same search text, cursor and scroll position. Spout does not re-run the previous command, because nothing has happened since it ran.
 - After a final command with `return`, Spout does re-run the List the action was run from, because the action has probably changed it. The search text stays. The cursor stays on the same Item, found by its kind and arguments; if that Item is gone, the cursor stays at the same position.
@@ -261,7 +262,7 @@ Full-screen plain text: the output of a `@spout.detail` command such as `spout/d
 
 ### Alert
 
-Shown over the List before an action marked `--confirm` runs, whether from the List or the ActionPanel: the action's title as a question, such as "Force quit sleep?", followed by "↵ confirm · esc cancel". Enter runs the action; Esc goes back to the List.
+Shown over the List before an action marked `--confirm` runs, or an action whose command has `@spout.confirm`, whether from the List or the ActionPanel. Its question is the action's title, such as "Force quit sleep?", or for `@spout.confirm` the command's title, such as "Empty Trash?". It is followed by "↵ confirm · esc cancel". Enter runs the action; Esc goes back to the List.
 
 ### Toast
 
@@ -307,7 +308,7 @@ These are deliberately out of v1. Each can be added later without breaking exist
 - **External tools** such as `gh` or `qalc`, declared and checked before running.
 - **Caching and generated data.**
 - **Root List:** showing a command's Items directly on the root List, for example apps.
-- **Final start commands as Raycast-style commands:** a start command that is itself final, such as `example/lock-screen` or `example/empty-trash`, is run straight from the root List, as Raycast runs System commands from root search. This would replace menus of verbs like `example/system`, where every Item is an operation and one command dispatches on its argument. It needs two things the root List lacks: a subtitle for a start command, such as "currently on", and a way for a start command to ask for confirmation before it runs.
+- **Live subtitles on the root List:** a start command's subtitle showing current state, such as "currently on" for Toggle Dark Mode. Spout would have to run code to build the root List, which today it builds from headers alone.
 - **Interactive commands:** an `@spout.tty` header that hands the terminal to the command uncaptured, so it can prompt or run `ssh`/`vim`. Such a command still gets its input through arguments.
 - **Clipboard history.**
 - **The macOS app:** SwiftTerm terminal view, global hotkey and floating panel. It starts `spout` through the user's login shell so `PATH` matches their terminal.

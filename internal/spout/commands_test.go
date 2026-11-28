@@ -33,9 +33,9 @@ func writeScript(t *testing.T, dir, rel, body string) {
 
 func TestDiscover(t *testing.T) {
 	dir := t.TempDir()
-	writeScript(t, dir, "jane/apps/main.sh", "# @spout.start\n# @spout.title Applications\n"+
+	writeScript(t, dir, "jane/apps/main.sh", "# @spout.root Applications\n"+
 		"# @spout.action app \"Open {title}\" spout/open {1}\n# @spout.item app title subtitle\n")
-	writeScript(t, dir, "jane/gh-repo/main.py", "# @spout.start\n# @spout.item repo title\n# @spout.action repo PRs jane/gh-pr {@}\n")
+	writeScript(t, dir, "jane/gh-repo/main.py", "# @spout.root\n# @spout.item repo title\n# @spout.action repo PRs jane/gh-pr {@}\n")
 	writeScript(t, dir, "jane/gh-pr/main", "// @spout.item pr title\n// @spout.item pr title keywords\n"+
 		"// @spout.item draft subtitle\n// @spout.item odd title colour\n// @spout.item Bad title\n// @spout.item lonely title\n"+
 		"// @spout.action pr --confirm 'Close #{1}' jane/gh-close {1} \"by {title}\"\n"+
@@ -50,8 +50,14 @@ func TestDiscover(t *testing.T) {
 		"// @spout.action pr \"Show spout/detail\n"+
 		"// @spout.action pr Show gh-pr\n"+
 		"// @spout.actions\n")
-	writeScript(t, dir, "jane/gh-close/main.sh", "# @spout.final return\n# @spout.confirm\n")
+	writeScript(t, dir, "jane/gh-close/main.sh", "# @spout.final return\n")
 	writeScript(t, dir, "jane/silent/main.sh", "")
+	writeScript(t, dir, "jane/trash/main.sh", "# @spout.root --confirm \"Empty Trash\"\n# @spout.root Again\n# @spout.final\n")
+	writeScript(t, dir, "jane/root-flag/main.sh", "# @spout.root --loud\n# @spout.final\n")
+	writeScript(t, dir, "jane/root-words/main.sh", "# @spout.root Two words\n# @spout.final\n")
+	writeScript(t, dir, "jane/root-arg/main.sh", "# @spout.root \"Open {1}\"\n# @spout.final\n")
+	writeScript(t, dir, "jane/root-braces/main.sh", "# @spout.root \"{{x}}\"\n# @spout.final\n")
+	writeScript(t, dir, "jane/old/main.sh", "# @spout.start\n# @spout.title Old\n# @spout.confirm\n# @spout.final\n")
 	writeScript(t, dir, "jane/loud/main.sh", "# @spout.final\n# @spout.item x title\n# @spout.action x Show spout/detail\n")
 	writeScript(t, dir, "jane/odd/main.sh", "# @spout.final sideways\n")
 	writeScript(t, dir, "jane/readme/main.sh", "# @spout.detail\n")
@@ -81,7 +87,7 @@ func TestDiscover(t *testing.T) {
 	}
 
 	apps := reg.Commands["jane/apps"]
-	if apps == nil || !apps.Start || apps.Title != "Applications" || filepath.Base(apps.Path) != "main.sh" ||
+	if apps == nil || !apps.Root || apps.Confirm || apps.Title != "Applications" || filepath.Base(apps.Path) != "main.sh" ||
 		len(apps.Items) != 1 || apps.Items[0].String() != "app title subtitle" || len(apps.Items[0].Actions) != 1 {
 		t.Errorf("jane/apps = %#v", apps)
 	}
@@ -95,8 +101,22 @@ func TestDiscover(t *testing.T) {
 	if c := reg.Commands["jane/loud"]; c == nil || len(c.Items) != 0 {
 		t.Errorf("jane/loud = %#v", c)
 	}
-	if c := reg.Commands["jane/gh-close"]; c == nil || !c.Final || c.Then != Return || !c.Confirm {
+	if c := reg.Commands["jane/gh-close"]; c == nil || !c.Final || c.Then != Return || c.Root {
 		t.Errorf("jane/gh-close = %#v", c)
+	}
+	if c := reg.Commands["jane/trash"]; c == nil || !c.Root || !c.Confirm || c.Title != "Empty Trash" {
+		t.Errorf("jane/trash = %#v", c)
+	}
+	if c := reg.Commands["jane/gh-repo"]; c == nil || !c.Root || c.Title != "jane/gh-repo" {
+		t.Errorf("a root command without a title is titled by its name: %#v", c)
+	}
+	for _, n := range []string{"jane/root-flag", "jane/root-words", "jane/root-arg", "jane/old"} {
+		if c := reg.Commands[n]; c == nil || c.Root {
+			t.Errorf("%s should be left off the root List: %#v", n, c)
+		}
+	}
+	if c := reg.Commands["jane/root-braces"]; c == nil || c.Title != "{x}" {
+		t.Errorf("jane/root-braces = %#v", c)
 	}
 	if c := reg.Commands["jane/odd"]; c == nil || !c.Final || c.Then != Hide {
 		t.Errorf("jane/odd = %#v", c)
@@ -115,7 +135,7 @@ func TestDiscover(t *testing.T) {
 			t.Errorf("built-in %s is missing", b)
 		}
 	}
-	if len(reg.Commands) != 13 {
+	if len(reg.Commands) != 19 {
 		t.Errorf("commands = %v", reg.Commands)
 	}
 
@@ -138,6 +158,13 @@ func TestDiscover(t *testing.T) {
 		"unclosed quote",
 		`"gh-pr" is not a command name`,
 		"unknown header @spout.actions",
+		"jane/trash: @spout.root is declared twice",
+		"jane/root-flag: @spout.root --loud: unknown flag --loud",
+		"jane/root-words: @spout.root Two words: the title must be one word or quoted",
+		"jane/root-arg: @spout.root \"Open {1}\": a root command has no Item",
+		"jane/old: unknown header @spout.start",
+		"jane/old: unknown header @spout.title",
+		"jane/old: unknown header @spout.confirm",
 		"jane/silent: declares no @spout.item",
 		"jane/loud: a final command prints no Items",
 		"jane/both: a final command shows no Detail",
@@ -154,9 +181,10 @@ func TestDiscover(t *testing.T) {
 		t.Errorf("files outside command folders should be ignored:\n%s", warnings)
 	}
 
-	starts := reg.StartCommands()
-	if len(starts) != 2 || starts[0].Name != "jane/apps" || starts[1].Name != "jane/gh-repo" {
-		t.Errorf("StartCommands = %v", starts)
+	roots := reg.RootCommands()
+	if len(roots) != 4 || roots[0].Name != "jane/apps" || roots[1].Name != "jane/trash" ||
+		roots[2].Name != "jane/gh-repo" || roots[3].Name != "jane/root-braces" {
+		t.Errorf("RootCommands = %v", roots)
 	}
 }
 
@@ -180,13 +208,13 @@ func TestValidName(t *testing.T) {
 
 func TestHeaderBlock(t *testing.T) {
 	dir := t.TempDir()
-	writeScript(t, dir, "o/long/main.sh", strings.Repeat("# a comment\n\n", 30)+"// @spout.start\n-- @spout.title Long\n")
-	writeScript(t, dir, "o/late/main.sh", "# @spout.final\necho hi\n# @spout.start\n")
+	writeScript(t, dir, "o/long/main.sh", strings.Repeat("# a comment\n\n", 30)+"// @spout.root Long\n")
+	writeScript(t, dir, "o/late/main.sh", "# @spout.final\necho hi\n# @spout.root\n")
 	reg, _ := Discover(dir)
-	if c := reg.Commands["o/long"]; !c.Start || c.Title != "Long" {
+	if c := reg.Commands["o/long"]; !c.Root || c.Title != "Long" {
 		t.Errorf("headers after many comment lines are read: %#v", c)
 	}
-	if reg.Commands["o/late"].Start {
+	if reg.Commands["o/late"].Root {
 		t.Error("a header after the first line of code should be ignored")
 	}
 }

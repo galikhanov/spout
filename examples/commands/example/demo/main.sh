@@ -1,6 +1,5 @@
 #!/bin/sh
-# @spout.start
-# @spout.title Demo
+# @spout.root "Demo"
 # @spout.item message title
 # @spout.item text title
 # @spout.item colors title subtitle

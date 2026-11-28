@@ -1,6 +1,5 @@
 #!/bin/sh
-# @spout.start
-# @spout.title Applications
+# @spout.root "Applications"
 # @spout.item app title
 # @spout.action app "Open {title}" spout/open {1}
 # @spout.action app "Copy path" spout/copy-to-clipboard {1}

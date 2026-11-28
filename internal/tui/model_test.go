@@ -26,15 +26,15 @@ type harness struct {
 
 // fakeCommand is a command of the test registry: its outcome for given args.
 type fakeCommand struct {
-	start, confirm bool
-	run            func(args []string) spout.Outcome
+	root, confirm bool
+	run           func(args []string) spout.Outcome
 }
 
 func newHarness(t *testing.T, cmds map[string]fakeCommand) *harness {
 	t.Helper()
 	reg := &spout.Registry{Commands: map[string]*spout.Command{}}
 	for name, c := range cmds {
-		reg.Commands[name] = &spout.Command{Name: name, Title: name, Start: c.start, Confirm: c.confirm}
+		reg.Commands[name] = &spout.Command{Name: name, Title: name, Root: c.root, Confirm: c.confirm}
 	}
 	h := &harness{t: t}
 	h.m = New(reg, "/commands")
@@ -166,7 +166,7 @@ func act(title, command string, args ...string) spout.Action {
 // a Detail about the process.
 func processes(alive map[string]bool) map[string]fakeCommand {
 	return map[string]fakeCommand{
-		"o/procs": {start: true, run: func([]string) spout.Outcome {
+		"o/procs": {root: true, run: func([]string) spout.Outcome {
 			var items []spout.Item
 			for _, p := range []string{"alpha", "beta", "gamma", "delta"} {
 				if alive[p] {
@@ -190,7 +190,7 @@ func allAlive() map[string]bool {
 
 func TestPopRestoresSearchAndCursor(t *testing.T) {
 	h := newHarness(t, map[string]fakeCommand{
-		"o/list": {start: true, run: func([]string) spout.Outcome {
+		"o/list": {root: true, run: func([]string) spout.Outcome {
 			return list(item("one", nil, act("Open", "o/sub")), item("two", nil, act("Open", "o/sub")), item("three", nil, act("Open", "o/sub")))
 		}},
 		"o/sub": {run: func([]string) spout.Outcome { return list(item("inner", nil, act("Show", spout.DetailCommand))) }},
@@ -238,7 +238,7 @@ func TestReturnRerunsListAndKeepsPosition(t *testing.T) {
 func TestReturnFollowsItemThatMoved(t *testing.T) {
 	names := []string{"a", "b", "c", "d"}
 	h := newHarness(t, map[string]fakeCommand{
-		"o/list": {start: true, run: func([]string) spout.Outcome {
+		"o/list": {root: true, run: func([]string) spout.Outcome {
 			var items []spout.Item
 			for _, n := range names {
 				items = append(items, item(n, []string{n}, act("Touch", "o/touch", n)))
@@ -330,17 +330,17 @@ func TestConfirm(t *testing.T) {
 	}
 }
 
-func TestConfirmCommand(t *testing.T) {
+func TestConfirmRoot(t *testing.T) {
 	emptied := false
 	h := newHarness(t, map[string]fakeCommand{
-		"o/trash": {start: true, confirm: true, run: func([]string) spout.Outcome {
+		"o/trash": {root: true, confirm: true, run: func([]string) spout.Outcome {
 			emptied = true
 			return spout.Outcome{Kind: spout.Finish, Then: spout.Hide, Message: "Trash emptied"}
 		}},
 	})
 	h.press("enter")
 	if h.m.top().overlay != alertOverlay || !strings.Contains(h.m.View().Content, "o/trash?") {
-		t.Fatalf("a @spout.confirm start command asks first, titled by the command:\n%s", h.m.View().Content)
+		t.Fatalf("a --confirm root command asks first, titled by the command:\n%s", h.m.View().Content)
 	}
 	h.press("esc")
 	if emptied || h.m.top().overlay != noOverlay || h.quit {
@@ -354,7 +354,7 @@ func TestConfirmCommand(t *testing.T) {
 
 func TestCtrlEnterWithoutSecondAction(t *testing.T) {
 	h := newHarness(t, map[string]fakeCommand{
-		"o/list": {start: true, run: func([]string) spout.Outcome {
+		"o/list": {root: true, run: func([]string) spout.Outcome {
 			return list(item("one", nil, act("Show", spout.DetailCommand, "hi")))
 		}},
 	})
@@ -433,7 +433,7 @@ func TestEscOnRootQuits(t *testing.T) {
 
 func TestHideFinalQuitsWithMessage(t *testing.T) {
 	h := newHarness(t, map[string]fakeCommand{
-		"o/list": {start: true, run: func([]string) spout.Outcome {
+		"o/list": {root: true, run: func([]string) spout.Outcome {
 			return list(item("Done", nil, act("Finish", "o/done")))
 		}},
 		"o/done": {run: func([]string) spout.Outcome {
@@ -449,7 +449,7 @@ func TestHideFinalQuitsWithMessage(t *testing.T) {
 func TestDetail(t *testing.T) {
 	long := strings.Repeat("line\n", 30)
 	h := newHarness(t, map[string]fakeCommand{
-		"o/list": {start: true, run: func([]string) spout.Outcome {
+		"o/list": {root: true, run: func([]string) spout.Outcome {
 			return list(item("Show", nil, act("Show", spout.DetailCommand, long)), item("Fail", nil, act("Fail", "o/fail")))
 		}},
 		"o/fail": {run: func([]string) spout.Outcome {
@@ -497,7 +497,7 @@ func TestNoMatches(t *testing.T) {
 
 func TestNoResults(t *testing.T) {
 	h := newHarness(t, map[string]fakeCommand{
-		"o/empty": {start: true, run: func([]string) spout.Outcome { return list() }},
+		"o/empty": {root: true, run: func([]string) spout.Outcome { return list() }},
 	})
 	h.press("enter")
 	if !strings.Contains(h.m.View().Content, "No results") {
@@ -509,7 +509,7 @@ func TestNoResults(t *testing.T) {
 	}
 }
 
-func TestNoStartCommands(t *testing.T) {
+func TestNoRootCommands(t *testing.T) {
 	h := newHarness(t, map[string]fakeCommand{})
 	if h.m.top().kind != detailView || !strings.Contains(h.m.top().text, "/commands") {
 		t.Errorf("root = %#v", h.m.top())

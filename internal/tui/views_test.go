@@ -28,7 +28,7 @@ import (
 func gallery(release chan struct{}) map[string]fakeCommand {
 	long := strings.Repeat("Commands print lines; each line names the next command to run and the arguments to give it.\n\n", 12)
 	return map[string]fakeCommand{
-		"o/procs": {start: true, run: func([]string) spout.Outcome {
+		"o/procs": {root: true, run: func([]string) spout.Outcome {
 			proc := func(name, pid, usage string) spout.Item {
 				force := act("Force quit "+name, "o/kill", name)
 				force.Confirm = true
@@ -55,14 +55,14 @@ func gallery(release chan struct{}) map[string]fakeCommand {
 		"o/fail": {run: func([]string) spout.Outcome {
 			return spout.Outcome{Kind: spout.ShowDetail, ExitCode: 1, Text: "o/fail failed: exit status 3\n\nsomething went wrong on purpose"}
 		}},
-		"o/emoji": {start: true, run: func([]string) spout.Outcome {
+		"o/emoji": {root: true, run: func([]string) spout.Outcome {
 			return list(
 				spout.Item{Kind: "emoji", Title: "☀️  sun", Accessories: "☀️ ⚓️ ♌️", Actions: []spout.Action{act("Copy", spout.CopyCommand, "☀️")}},
 				spout.Item{Kind: "emoji", Title: "⚓️  anchor", Actions: []spout.Action{act("Copy", spout.CopyCommand, "⚓️")}},
 				spout.Item{Kind: "emoji", Title: "😀  grinning face", Actions: []spout.Action{act("Copy", spout.CopyCommand, "😀")}},
 			)
 		}},
-		"o/empty": {start: true, run: func([]string) spout.Outcome { return list() }},
+		"o/empty": {root: true, run: func([]string) spout.Outcome { return list() }},
 	}
 }
 
@@ -134,7 +134,7 @@ func runViewCase(t *testing.T, c viewCase) {
 	cmds := gallery(release)
 	reg := &spout.Registry{Commands: map[string]*spout.Command{}, Warnings: c.warnings}
 	for name, fc := range cmds {
-		reg.Commands[name] = &spout.Command{Name: name, Title: name, Start: fc.start}
+		reg.Commands[name] = &spout.Command{Name: name, Title: name, Root: fc.root}
 	}
 	m := New(reg, "/commands")
 	m.execute = func(ctx context.Context, name string, args []string) spout.Outcome {

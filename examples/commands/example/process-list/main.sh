@@ -1,6 +1,5 @@
 #!/bin/sh
-# @spout.start
-# @spout.title Kill Process
+# @spout.root "Kill Process"
 # @spout.item process title subtitle keywords accessories
 # @spout.action process "Quit {title}" example/process-kill {1} TERM {title}
 # @spout.action process --confirm "Force quit {title}" example/process-kill {1} KILL {title}

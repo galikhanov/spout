@@ -16,17 +16,19 @@ import (
 
 // Command is an executable found under the commands directory.
 type Command struct {
-	Name  string
-	Path  string
+	Name string
+	Path string
+	// Root lists the command on the root List, as an Item titled Title.
+	Root  bool
 	Title string
-	Start bool
-	Final bool
+	// Confirm asks, with an Alert titled by Title, before the command runs
+	// from the root List. Other Lists' actions ask only when they are marked
+	// --confirm themselves.
+	Confirm bool
+	Final   bool
 	// Detail marks a command whose output is text to show in a Detail,
 	// rather than Items.
 	Detail bool
-	// Confirm asks, with an Alert titled by Title, before the command runs,
-	// whichever List or action runs it.
-	Confirm bool
 	// Then says where Spout goes after this command finishes. Only meaningful
 	// when Final is set.
 	Then FinalMode
@@ -140,11 +142,11 @@ func isDir(path string) bool {
 	return err == nil && info.IsDir()
 }
 
-// StartCommands returns the commands marked @spout.start, ordered by title.
-func (r *Registry) StartCommands() []*Command {
+// RootCommands returns the commands marked @spout.root, ordered by title.
+func (r *Registry) RootCommands() []*Command {
 	var out []*Command
 	for _, c := range r.Commands {
-		if c.Start {
+		if c.Root {
 			out = append(out, c)
 		}
 	}
@@ -203,12 +205,12 @@ func (r *Registry) add(name, dir string) {
 	var actions []string
 	for _, h := range headers {
 		switch h.key {
-		case "start":
-			cmd.Start = true
-		case "title":
-			if h.value != "" {
-				cmd.Title = h.value
+		case "root":
+			if cmd.Root {
+				r.warn("%s: @spout.root is declared twice, the first one is used", name)
+				continue
 			}
+			r.parseRoot(cmd, h.value)
 		case "final":
 			cmd.Final = true
 			switch mode := FinalMode(h.value); mode {
@@ -220,8 +222,6 @@ func (r *Registry) add(name, dir string) {
 			}
 		case "detail":
 			cmd.Detail = true
-		case "confirm":
-			cmd.Confirm = true
 		case "item":
 			if spec, ok := r.parseItemSpec(name, h.value); ok {
 				if cmd.Kind(spec.Kind) != nil {
@@ -315,15 +315,10 @@ func (r *Registry) parseAction(cmd *Command, value string) {
 		bad("no @spout.item %s", words[0])
 		return
 	}
-	words = words[1:]
 	var a ActionSpec
-	for len(words) > 0 && strings.HasPrefix(words[0], "--") {
-		if words[0] != "--confirm" {
-			bad("unknown flag %s", words[0])
-			return
-		}
-		a.Confirm = true
-		words = words[1:]
+	if a.Confirm, words, err = parseFlags(words[1:]); err != nil {
+		bad("%v", err)
+		return
 	}
 	if len(words) < 2 {
 		bad("needs a title and a command")
@@ -358,6 +353,59 @@ func (r *Registry) parseAction(cmd *Command, value string) {
 		}
 	}
 	spec.Actions = append(spec.Actions, a)
+}
+
+// parseRoot reads the value of an @spout.root header, `[--confirm] [<title>]`.
+// A malformed declaration is reported as a warning and ignored, which leaves
+// the command off the root List.
+func (r *Registry) parseRoot(cmd *Command, value string) {
+	bad := func(format string, args ...any) {
+		r.warn("%s: @spout.root %s: %s, ignored", cmd.Name, value, fmt.Sprintf(format, args...))
+	}
+	words, err := splitWords(value)
+	if err != nil {
+		bad("%v", err)
+		return
+	}
+	confirm, words, err := parseFlags(words)
+	if err != nil {
+		bad("%v", err)
+		return
+	}
+	title := cmd.Name
+	switch len(words) {
+	case 0:
+	case 1:
+		t, err := parseTemplate(words[0])
+		if err != nil {
+			bad("%v", err)
+			return
+		}
+		if t.allArgs || t.maxArg() > 0 || len(t.fields()) > 0 {
+			bad("a root command has no Item, so its title cannot use placeholders")
+			return
+		}
+		if s := plainField(t.render(Item{})); s != "" {
+			title = s
+		}
+	default:
+		bad("the title must be one word or quoted")
+		return
+	}
+	cmd.Root, cmd.Confirm, cmd.Title = true, confirm, title
+}
+
+// parseFlags reads the flags at the start of an @spout.action or @spout.root
+// value and returns the words after them.
+func parseFlags(words []string) (confirm bool, rest []string, err error) {
+	for len(words) > 0 && strings.HasPrefix(words[0], "--") {
+		if words[0] != "--confirm" {
+			return false, nil, fmt.Errorf("unknown flag %s", words[0])
+		}
+		confirm = true
+		words = words[1:]
+	}
+	return confirm, words, nil
 }
 
 // checkReferences warns about commands that actions run but that are not

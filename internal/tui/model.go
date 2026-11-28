@@ -148,8 +148,8 @@ type Model struct {
 	message  string
 }
 
-// New returns a Model whose root List holds the start commands of reg. dir is
-// only used to explain where start commands go when there are none.
+// New returns a Model whose root List holds the root commands of reg. dir is
+// only used to explain where root commands go when there are none.
 func New(reg *spout.Registry, dir string) *Model {
 	in := textinput.New()
 	in.Prompt = ""
@@ -184,15 +184,15 @@ func (m *Model) ExitCode() int { return m.exitCode }
 func (m *Model) Message() string { return m.message }
 
 func rootStep(reg *spout.Registry, dir string) *step {
-	starts := reg.StartCommands()
-	if len(starts) == 0 {
+	roots := reg.RootCommands()
+	if len(roots) == 0 {
 		return &step{title: "Spout", kind: detailView, exitCode: 1,
-			text: fmt.Sprintf("No start commands in %s.\n\nAdd a command folder there whose main file has a line containing @spout.start.", dir)}
+			text: fmt.Sprintf("No root commands in %s.\n\nAdd a command folder there whose main file has a line containing @spout.root.", dir)}
 	}
-	items := make([]spout.Item, len(starts))
-	for i, c := range starts {
+	items := make([]spout.Item, len(roots))
+	for i, c := range roots {
 		items[i] = spout.Item{Kind: c.Name, Title: c.Title,
-			Actions: []spout.Action{{Title: "Open", Command: c.Name}}}
+			Actions: []spout.Action{{Title: "Open", Command: c.Name, Confirm: c.Confirm}}}
 	}
 	s := &step{title: "Spout", kind: listView, items: items}
 	s.matches = filter(items, "")
@@ -422,7 +422,13 @@ func (m *Model) alertKey(k string) tea.Cmd {
 // that asks first opens an Alert, unless the Alert is what asks.
 func (m *Model) runAction(it spout.Item, a spout.Action) tea.Cmd {
 	t := m.top()
-	if title, ask := m.confirmTitle(a); ask && t.overlay != alertOverlay {
+	if a.Confirm && t.overlay != alertOverlay {
+		// Every root Item's action is Open, so the Alert there asks with the
+		// command's title instead, such as "Empty Trash?".
+		title := a.Title
+		if len(m.stack) == 1 {
+			title = it.Title
+		}
 		m.leave()
 		t.overlay, t.overlayItem, t.confirm, t.alertTitle = alertOverlay, it, a, title
 		return nil
@@ -430,19 +436,6 @@ func (m *Model) runAction(it spout.Item, a spout.Action) tea.Cmd {
 	t.overlay = noOverlay
 	t.picked = &it
 	return m.start(&running{kind: pushRun, name: a.Command, picked: it}, a.Command, a.Args)
-}
-
-// confirmTitle says whether a asks before it runs, and with which title: the
-// action's own when it is marked --confirm, or else its command's title when
-// the command has @spout.confirm.
-func (m *Model) confirmTitle(a spout.Action) (string, bool) {
-	if a.Confirm {
-		return a.Title, true
-	}
-	if c := m.reg.Commands[a.Command]; c != nil && c.Confirm {
-		return c.Title, true
-	}
-	return "", false
 }
 
 func (m *Model) pop() tea.Cmd {

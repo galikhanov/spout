@@ -37,8 +37,7 @@ A command is a folder `<owner>/<command>/` with one executable file named `main`
 
 ```sh
 #!/bin/sh
-# @spout.start
-# @spout.title Say Hello
+# @spout.root "Say Hello"
 # @spout.final
 echo "Hello from Spout!"
 ```
@@ -47,7 +46,7 @@ echo "Hello from Spout!"
 chmod +x ~/.config/spout/commands/jane/hello/main.sh
 ```
 
-`@spout.start` lists it on the root List as "Say Hello". `@spout.final` makes it a final command: it finishes the chain instead of printing Items, and its stdout is the result message. Spout exits and prints `Hello from Spout!`.
+`@spout.root` lists it on the root List as "Say Hello". `@spout.final` makes it a final command: it finishes the chain instead of printing Items, and its stdout is the result message. Spout exits and prints `Hello from Spout!`.
 
 ## A command that prints a List
 
@@ -61,8 +60,7 @@ The headers declare which kinds of Item the command prints, which fields each ki
 
 ```sh
 #!/bin/sh
-# @spout.start
-# @spout.title Applications
+# @spout.root Applications
 # @spout.item app title
 # @spout.action app "Open {title}" spout/open {1}
 # @spout.action app "Copy path" spout/copy-to-clipboard {1}
@@ -84,8 +82,7 @@ An action can run any command, not just a built-in. If that command prints Items
 
 ```sh
 #!/bin/sh
-# @spout.start
-# @spout.title Demo
+# @spout.root Demo
 # @spout.item colors title subtitle
 # @spout.action colors "Pick a color" example/demo-colors
 printf 'colors\tPick a color\tred, green or blue\n'
@@ -101,7 +98,7 @@ for c in red green blue; do
 done
 ```
 
-`example/demo-colors` has no `@spout.start`, so it is not on the root List: it is only reached through the action. An action does not care whether its command is final, prints Items, or shows a Detail.
+`example/demo-colors` has no `@spout.root`, so it is not on the root List: it is only reached through the action. An action does not care whether its command is final, prints Items, or shows a Detail.
 
 ## Commands
 
@@ -117,12 +114,10 @@ Headers sit in the comment block at the top of the `main` file, so any language 
 
 | Header | Meaning |
 |---|---|
-| `@spout.start` | Listed on the root List. Run with no arguments. |
-| `@spout.title <text>` | Its title on the root List and in Alerts. Defaults to the command name. |
+| `@spout.root [--confirm] [<title>]` | Listed on the root List with this title, which defaults to the command name. Run with no arguments. |
 | `@spout.item <kind> <field>…` | Declares a kind of Item and its fields, in column order. Repeat for each kind. |
 | `@spout.action <kind> [--confirm] <title> <command> [<arg>…]` | Declares an action of a kind. Repeat for each action, in order. |
 | `@spout.detail` | Prints text to show in a Detail instead of Items. |
-| `@spout.confirm` | Asks before the command runs, however it is reached. |
 | `@spout.final [hide\|return]` | Finishes the chain. Its trimmed stdout is the result message. |
 
 Every command is exactly one of three things: it prints Items (`@spout.item`), it shows text (`@spout.detail`), or it finishes the chain (`@spout.final`).
@@ -158,11 +153,17 @@ The value is split like a shell would split it, with `"…"`, `'…'` and backsl
 | `{title}`, `{subtitle}`, `{keywords}`, `{accessories}` | That field. The kind must declare it. |
 | `{{`, `}}` | A literal `{` or `}`. |
 
-`--confirm` shows an Alert before the action runs. Use it when this particular action cannot be undone, such as Force quit in [example/process-list](examples/commands/example/process-list/main.sh). When the command cannot be undone however it runs, such as [example/empty-trash](examples/commands/example/empty-trash/main.sh), give the command `@spout.confirm` instead.
+`--confirm` shows an Alert before the action runs. Use it when the action cannot be undone, such as Force quit in [example/process-list](examples/commands/example/process-list/main.sh). `@spout.root` takes the same flag, as in [example/empty-trash](examples/commands/example/empty-trash/main.sh):
+
+```sh
+# @spout.root --confirm "Empty Trash"
+```
+
+Confirmation belongs to the action, not the command: another List's action that runs `example/empty-trash` asks only if it is marked `--confirm` too.
 
 ## Running
 
-A command gets its input only from its arguments: start commands get none, others get what their action filled in, and stdin is `/dev/null`. Spout captures stdout and stderr.
+A command gets its input only from its arguments: root commands get none, others get what their action filled in, and stdin is `/dev/null`. Spout captures stdout and stderr.
 
 | Exit | Command | Result |
 |---|---|---|

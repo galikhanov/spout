@@ -50,20 +50,20 @@ func TestDiscover(t *testing.T) {
 		"// @spout.action pr \"Show spout/detail\n"+
 		"// @spout.action pr Show gh-pr\n"+
 		"// @spout.actions\n")
-	writeScript(t, dir, "jane/gh-close/main.sh", "# @spout.final return\n")
+	writeScript(t, dir, "jane/gh-close/main.sh", "# @spout.output toast\n")
 	writeScript(t, dir, "jane/silent/main.sh", "")
-	writeScript(t, dir, "jane/trash/main.sh", "# @spout.root --confirm \"Empty Trash\" \"Empty the Trash\"\n# @spout.root Again\n# @spout.final\n")
-	writeScript(t, dir, "jane/root-flag/main.sh", "# @spout.root --loud\n# @spout.final\n")
-	writeScript(t, dir, "jane/root-words/main.sh", "# @spout.root One two three\n# @spout.final\n")
-	writeScript(t, dir, "jane/root-ask/main.sh", "# @spout.root --confirm Ask\n# @spout.final\n")
-	writeScript(t, dir, "jane/root-arg/main.sh", "# @spout.root \"Open {1}\"\n# @spout.final\n")
-	writeScript(t, dir, "jane/root-braces/main.sh", "# @spout.root \"{{x}}\"\n# @spout.final\n")
-	writeScript(t, dir, "jane/old/main.sh", "# @spout.start\n# @spout.title Old\n# @spout.confirm\n# @spout.final\n")
-	writeScript(t, dir, "jane/loud/main.sh", "# @spout.final\n# @spout.item x title\n# @spout.action x Show spout/detail\n")
-	writeScript(t, dir, "jane/odd/main.sh", "# @spout.final sideways\n")
-	writeScript(t, dir, "jane/readme/main.sh", "# @spout.detail\n")
-	writeScript(t, dir, "jane/both/main.sh", "# @spout.final\n# @spout.detail\n")
-	writeScript(t, dir, "jane/wordy/main.sh", "# @spout.detail\n# @spout.item x title\n# @spout.action x Show spout/detail\n")
+	writeScript(t, dir, "jane/trash/main.sh", "# @spout.root --confirm \"Empty Trash\" \"Empty the Trash\"\n# @spout.root Again\n# @spout.output hud\n")
+	writeScript(t, dir, "jane/root-flag/main.sh", "# @spout.root --loud\n# @spout.output hud\n")
+	writeScript(t, dir, "jane/root-words/main.sh", "# @spout.root One two three\n# @spout.output hud\n")
+	writeScript(t, dir, "jane/root-ask/main.sh", "# @spout.root --confirm Ask\n# @spout.output hud\n")
+	writeScript(t, dir, "jane/root-arg/main.sh", "# @spout.root \"Open {1}\"\n# @spout.output hud\n")
+	writeScript(t, dir, "jane/root-braces/main.sh", "# @spout.root \"{{x}}\"\n# @spout.output hud\n")
+	writeScript(t, dir, "jane/old/main.sh", "# @spout.start\n# @spout.title Old\n# @spout.confirm\n# @spout.final\n# @spout.detail\n")
+	writeScript(t, dir, "jane/loud/main.sh", "# @spout.output hud\n# @spout.item x title\n# @spout.action x Show spout/detail\n")
+	writeScript(t, dir, "jane/odd/main.sh", "# @spout.output sideways\n")
+	writeScript(t, dir, "jane/readme/main.sh", "# @spout.output detail\n")
+	writeScript(t, dir, "jane/both/main.sh", "# @spout.output hud\n# @spout.output detail\n")
+	writeScript(t, dir, "jane/wordy/main.sh", "# @spout.output detail\n# @spout.item x title\n# @spout.action x Show spout/detail\n")
 	writeScript(t, dir, "jane/two/main.sh", "")
 	writeScript(t, dir, "jane/two/main.py", "")
 	writeScript(t, dir, "jane/empty/helper.sh", "")
@@ -102,7 +102,7 @@ func TestDiscover(t *testing.T) {
 	if c := reg.Commands["jane/loud"]; c == nil || len(c.Items) != 0 {
 		t.Errorf("jane/loud = %#v", c)
 	}
-	if c := reg.Commands["jane/gh-close"]; c == nil || !c.Final || c.Then != Return || c.Root {
+	if c := reg.Commands["jane/gh-close"]; c == nil || c.Output != Toast || c.Root {
 		t.Errorf("jane/gh-close = %#v", c)
 	}
 	if c := reg.Commands["jane/trash"]; c == nil || !c.Root || !c.Confirm || c.Title != "Empty Trash" || c.ActionTitle != "Empty the Trash" {
@@ -119,16 +119,16 @@ func TestDiscover(t *testing.T) {
 	if c := reg.Commands["jane/root-braces"]; c == nil || c.Title != "{x}" {
 		t.Errorf("jane/root-braces = %#v", c)
 	}
-	if c := reg.Commands["jane/odd"]; c == nil || !c.Final || c.Then != Hide {
+	if c := reg.Commands["jane/odd"]; c == nil || c.Output != List {
 		t.Errorf("jane/odd = %#v", c)
 	}
-	if c := reg.Commands["jane/readme"]; c == nil || !c.Detail {
+	if c := reg.Commands["jane/readme"]; c == nil || c.Output != Detail {
 		t.Errorf("jane/readme = %#v", c)
 	}
-	if c := reg.Commands["jane/both"]; c == nil || c.Detail || !c.Final {
+	if c := reg.Commands["jane/both"]; c == nil || c.Output != HUD {
 		t.Errorf("jane/both = %#v", c)
 	}
-	if c := reg.Commands["jane/wordy"]; c == nil || !c.Detail || len(c.Items) != 0 {
+	if c := reg.Commands["jane/wordy"]; c == nil || c.Output != Detail || len(c.Items) != 0 {
 		t.Errorf("jane/wordy = %#v", c)
 	}
 	for _, b := range []string{OpenCommand, CopyCommand, DetailCommand} {
@@ -142,7 +142,7 @@ func TestDiscover(t *testing.T) {
 
 	warnings := strings.Join(reg.Warnings, "\n")
 	for _, want := range []string{
-		"unknown @spout.final value", "several main files", "jane/empty/: no main file",
+		`unknown @spout.output value "sideways"`, "several main files", "jane/empty/: no main file",
 		"invalid command name", "reserved", "loose.sh: commands live in", "not executable",
 		"jane/gh-pr refers to jane/gone",
 		"@spout.item pr is declared twice",
@@ -168,9 +168,11 @@ func TestDiscover(t *testing.T) {
 		"jane/old: unknown header @spout.title",
 		"jane/old: unknown header @spout.confirm",
 		"jane/silent: declares no @spout.item",
-		"jane/loud: a final command prints no Items",
-		"jane/both: a final command shows no Detail",
-		"jane/wordy: a @spout.detail command prints no Items",
+		"jane/loud: a @spout.output hud command prints no Items",
+		"jane/both: @spout.output is declared twice",
+		"jane/wordy: a @spout.output detail command prints no Items",
+		"jane/old: unknown header @spout.final",
+		"jane/old: unknown header @spout.detail",
 	} {
 		if !strings.Contains(warnings, want) {
 			t.Errorf("warnings missing %q:\n%s", want, warnings)
@@ -211,7 +213,7 @@ func TestValidName(t *testing.T) {
 func TestHeaderBlock(t *testing.T) {
 	dir := t.TempDir()
 	writeScript(t, dir, "o/long/main.sh", strings.Repeat("# a comment\n\n", 30)+"// @spout.root Long\n")
-	writeScript(t, dir, "o/late/main.sh", "# @spout.final\necho hi\n# @spout.root\n")
+	writeScript(t, dir, "o/late/main.sh", "# @spout.output hud\necho hi\n# @spout.root\n")
 	reg, _ := Discover(dir)
 	if c := reg.Commands["o/long"]; !c.Root || c.Title != "Long" {
 		t.Errorf("headers after many comment lines are read: %#v", c)

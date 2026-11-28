@@ -1,4 +1,4 @@
 #!/bin/sh
 # @spout.root "Sleep"
-# @spout.final
+# @spout.output hud
 pmset sleepnow && echo 'Going to sleep'

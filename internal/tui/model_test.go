@@ -190,7 +190,7 @@ func processes(alive map[string]bool) map[string]fakeCommand {
 		}},
 		"o/kill": {run: func(args []string) spout.Outcome {
 			alive[args[0]] = false
-			return spout.Outcome{Kind: spout.Finish, Then: spout.Return, Message: "Quit " + args[0]}
+			return spout.Outcome{Kind: spout.Finish, Output: spout.Toast, Message: "Quit " + args[0]}
 		}},
 	}
 }
@@ -258,7 +258,7 @@ func TestReturnFollowsItemThatMoved(t *testing.T) {
 		}},
 		"o/touch": {run: func([]string) spout.Outcome {
 			names = names[1:]
-			return spout.Outcome{Kind: spout.Finish, Then: spout.Return}
+			return spout.Outcome{Kind: spout.Finish, Output: spout.Toast}
 		}},
 	})
 	h.press("enter")
@@ -346,7 +346,7 @@ func TestConfirmRoot(t *testing.T) {
 	h := newHarness(t, map[string]fakeCommand{
 		"o/trash": {root: true, confirm: true, actionTitle: "Empty the trash", run: func([]string) spout.Outcome {
 			emptied = true
-			return spout.Outcome{Kind: spout.Finish, Then: spout.Hide, Message: "Trash emptied"}
+			return spout.Outcome{Kind: spout.Finish, Output: spout.HUD, Message: "Trash emptied"}
 		}},
 	})
 	h.press("enter")
@@ -448,7 +448,7 @@ func TestHideFinalQuitsWithMessage(t *testing.T) {
 			return list(item("Done", nil, act("Finish", "o/done")))
 		}},
 		"o/done": {run: func([]string) spout.Outcome {
-			return spout.Outcome{Kind: spout.Finish, Then: spout.Hide, Message: "All done"}
+			return spout.Outcome{Kind: spout.Finish, Output: spout.HUD, Message: "All done"}
 		}},
 	})
 	h.press("enter", "enter")

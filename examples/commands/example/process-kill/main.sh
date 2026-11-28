@@ -1,5 +1,5 @@
 #!/bin/sh
-# @spout.final return
+# @spout.output toast
 # Arguments: pid, signal name, process name.
 kill -s "$2" "$1" || exit 1
 case $2 in KILL) verb="Force quit" ;; *) verb=Quit ;; esac

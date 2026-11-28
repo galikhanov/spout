@@ -17,12 +17,12 @@ func TestExecute(t *testing.T) {
 	writeScript(t, dir, "t/few-args/main.sh", "# @spout.item note title\n# @spout.action note Show spout/detail {2}\n"+`printf 'note\ta\tx\n'`+"\n")
 	writeScript(t, dir, "t/empty/main.sh", "# @spout.item note title\n# @spout.action note Show spout/detail\n")
 	writeScript(t, dir, "t/noisy/main.sh", "# @spout.item note title\n# @spout.action note Show spout/detail\necho 'Switched to branch main'\n")
-	writeScript(t, dir, "t/readme/main.sh", "# @spout.detail\nprintf 'About %s\\n\\n' \"$1\"\n")
+	writeScript(t, dir, "t/readme/main.sh", "# @spout.output detail\nprintf 'About %s\\n\\n' \"$1\"\n")
 	writeScript(t, dir, "t/broken/main.sh", "echo oops >&2; exit 3\n")
-	writeScript(t, dir, "t/done/main.sh", "# @spout.final return\necho '  Killed it  '\n")
-	writeScript(t, dir, "t/quiet/main.sh", "# @spout.final\n")
-	writeScript(t, dir, "t/stdin/main.sh", "# @spout.final\nread x && exit 1 || exit 0\n")
-	writeScript(t, dir, "t/slow/main.sh", "# @spout.final\nsleep 5\n")
+	writeScript(t, dir, "t/done/main.sh", "# @spout.output toast\necho '  Killed it  '\n")
+	writeScript(t, dir, "t/quiet/main.sh", "# @spout.output hud\n")
+	writeScript(t, dir, "t/stdin/main.sh", "# @spout.output hud\nread x && exit 1 || exit 0\n")
+	writeScript(t, dir, "t/slow/main.sh", "# @spout.output hud\nsleep 5\n")
 	reg, err := Discover(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -64,11 +64,11 @@ func TestExecute(t *testing.T) {
 		t.Errorf("broken: %#v", out)
 	}
 
-	if out := Execute(ctx, reg, "t/done", nil); out.Kind != Finish || out.Then != Return || out.Message != "Killed it" {
+	if out := Execute(ctx, reg, "t/done", nil); out.Kind != Finish || out.Output != Toast || out.Message != "Killed it" {
 		t.Errorf("done: %#v", out)
 	}
 
-	if out := Execute(ctx, reg, "t/quiet", nil); out.Kind != Finish || out.Then != Hide || out.Message != "" {
+	if out := Execute(ctx, reg, "t/quiet", nil); out.Kind != Finish || out.Output != HUD || out.Message != "" {
 		t.Errorf("quiet: %#v", out)
 	}
 
@@ -106,7 +106,7 @@ func TestBuiltins(t *testing.T) {
 	if out := Execute(ctx, reg, CopyCommand, nil); out.Kind != ShowDetail || out.ExitCode != 1 || !strings.Contains(out.Text, "needs a text") {
 		t.Errorf("copy without text: %#v", out)
 	}
-	if c := reg.Commands[OpenCommand]; c == nil || !c.Final || c.Then != Hide {
+	if c := reg.Commands[OpenCommand]; c == nil || c.Output != HUD {
 		t.Errorf("spout/open = %#v", c)
 	}
 

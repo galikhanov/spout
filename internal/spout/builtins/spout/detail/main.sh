@@ -1,4 +1,4 @@
 #!/bin/sh
-# @spout.detail
+# @spout.output detail
 # Shows its arguments, one per line.
 printf '%s\n' "$@"

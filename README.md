@@ -38,7 +38,7 @@ A command is a folder `<owner>/<command>/` with one executable file named `main`
 ```sh
 #!/bin/sh
 # @spout.root "Say Hello"
-# @spout.final
+# @spout.output hud
 echo "Hello from Spout!"
 ```
 
@@ -46,7 +46,7 @@ echo "Hello from Spout!"
 chmod +x ~/.config/spout/commands/jane/hello/main.sh
 ```
 
-`@spout.root` lists it on the root List as "Say Hello". `@spout.final` makes it a final command: it finishes the chain instead of printing Items, and its stdout is the result message. Spout exits and prints `Hello from Spout!`.
+`@spout.root` lists it on the root List as "Say Hello". `@spout.output hud` makes it a final command: it finishes the chain instead of printing Items, and its stdout is the result message, shown in a HUD. In the terminal, Spout exits and prints `Hello from Spout!`.
 
 ## A command that prints a List
 
@@ -98,7 +98,7 @@ for c in red green blue; do
 done
 ```
 
-`example/demo-colors` has no `@spout.root`, so it is not on the root List: it is only reached through the action. An action does not care whether its command is final, prints Items, or shows a Detail.
+`example/demo-colors` has no `@spout.root`, so it is not on the root List: it is only reached through the action. An action does not care what its command outputs.
 
 ## Commands
 
@@ -117,10 +117,18 @@ Headers sit in the comment block at the top of the `main` file, so any language 
 | `@spout.root [--confirm] [<title> [<action title>]]` | Listed on the root List with this title, which defaults to the command name. The action title, `Open` by default, is what Enter shows and what `--confirm` asks. Run with no arguments. |
 | `@spout.item <kind> <field>…` | Declares a kind of Item and its fields, in column order. Repeat for each kind. |
 | `@spout.action <kind> [--confirm] <title> <command> [<arg>…]` | Declares an action of a kind. Repeat for each action, in order. |
-| `@spout.detail` | Prints text to show in a Detail instead of Items. |
-| `@spout.final [hide\|return]` | Finishes the chain. Its trimmed stdout is the result message. |
+| `@spout.output list\|detail\|toast\|hud` | Where Spout shows what the command prints. Defaults to `list`. |
 
-Every command is exactly one of three things: it prints Items (`@spout.item`), it shows text (`@spout.detail`), or it finishes the chain (`@spout.final`).
+`@spout.output` names where the command's stdout goes:
+
+| Output | Shows stdout as | Then |
+|---|---|---|
+| `list` (default) | Items in a List, which is pushed | The List's actions continue the chain. |
+| `detail` | Text in a Detail, which is pushed | Esc goes back. |
+| `toast` | A message in a Toast | Spout re-runs the List the action came from. Use it for actions that change that List, such as killing a process. |
+| `hud` | A message in a HUD | Spout closes. In the terminal it prints the message and exits with status 0. |
+
+`toast` and `hud` commands are *final*: they finish the chain. Only `list` commands declare `@spout.item`.
 
 Spout checks the headers at startup and shows warnings on the root List: unknown headers, malformed declarations, kinds without actions, placeholders a kind does not declare, and actions that run a command which is not installed.
 
@@ -165,17 +173,12 @@ Confirmation belongs to the action, not the command: another List's action that 
 
 A command gets its input only from its arguments: root commands get none, others get what their action filled in, and stdin is `/dev/null`. Spout captures stdout and stderr.
 
-| Exit | Command | Result |
+| Exit | Output | Result |
 |---|---|---|
-| 0 | prints Items | A List of the Items, or "No results" for empty output. |
-| 0 | `@spout.detail` | A Detail showing stdout. |
-| 0 | `@spout.final` | The trimmed stdout is the message; Spout goes where the final mode says. |
+| 0 | `list` | A List of the Items, or "No results" for empty output. |
+| 0 | `detail` | A Detail showing stdout. |
+| 0 | `toast`, `hud` | The trimmed stdout is the message. |
 | ≠ 0 | any | A Detail showing stderr and the exit code. |
-
-| Final mode | Then |
-|---|---|
-| `hide` (default) | Spout prints the message and exits with status 0. |
-| `return` | Spout re-runs the List the action came from and shows the message as a Toast. Use it for actions that change that List, such as killing a process. |
 
 ## Built-ins
 
@@ -183,6 +186,6 @@ Built-ins are ordinary shell commands of the `spout` owner, shipped inside the b
 
 | Command | Does |
 |---|---|
-| `spout/open <target>` | Opens a file, app or URL with `open` or `xdg-open`. Final. |
-| `spout/copy-to-clipboard <text>` | Copies the text, with OSC 52 as a fallback. Final. |
-| `spout/detail <text>…` | Shows its arguments, one per line, in a Detail. |
+| `spout/open <target>` | Opens a file, app or URL with `open` or `xdg-open`. Output `hud`. |
+| `spout/copy-to-clipboard <text>` | Copies the text, with OSC 52 as a fallback. Output `hud`. |
+| `spout/detail <text>…` | Shows its arguments, one per line, in a Detail. Output `detail`. |

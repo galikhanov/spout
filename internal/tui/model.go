@@ -50,7 +50,7 @@ const (
 type step struct {
 	title string
 	// command and args produced this view, so it can be run again after a
-	// `return` final command. An empty command means the root List.
+	// `toast` command. An empty command means the root List.
 	command string
 	args    []string
 	kind    viewKind
@@ -86,7 +86,7 @@ const (
 	// pushRun runs an action of a picked Item and pushes its result, unless
 	// the action finishes the chain.
 	pushRun runKind = iota
-	// rerunRun runs the top List's command again after a `return` final
+	// rerunRun runs the top List's command again after a `toast`
 	// command and shows that command's message as a Toast.
 	rerunRun
 )
@@ -178,7 +178,7 @@ func New(reg *spout.Registry, dir string) *Model {
 // ExitCode is the status Spout exits with once the program has ended.
 func (m *Model) ExitCode() int { return m.exitCode }
 
-// Message is the result message of a `hide` final command, printed once the
+// Message is the result message of a `hud` command, printed once the
 // program has ended. It is empty when there is none.
 func (m *Model) Message() string { return m.message }
 
@@ -477,7 +477,7 @@ func (m *Model) finish(r *running, out spout.Outcome) tea.Cmd {
 		m.enter()
 		return nil
 	}
-	if out.Then != spout.Return {
+	if out.Output != spout.Toast {
 		m.message = out.Message
 		m.exitCode = 0
 		return tea.Quit

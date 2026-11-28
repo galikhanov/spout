@@ -45,7 +45,7 @@ A List whose Items have several actions, from `examples/commands/example/`:
 
 ```
 example/process-list  ──Quit sleep──▶  example/process-kill
-(root)                                 (final return)
+(root)                                 (output toast)
 ```
 
 `example/process-list/main.sh` (shortened)
@@ -65,7 +65,7 @@ printf 'process\t%s\tpid %s\t%s\t%s\t%s\t%s\n' "$name" "$pid" "$pid" "$usage" "$
 
 ```sh
 #!/bin/sh
-# @spout.final return
+# @spout.output toast
 kill -s "$2" "$1" || exit 1
 case $2 in KILL) verb="Force quit" ;; *) verb=Quit ;; esac
 echo "$verb $3 ($1)"
@@ -123,7 +123,7 @@ An action is what an Item does: a title, the command it runs and that command's 
 | `{title}`, `{subtitle}`, `{keywords}`, `{accessories}` | That field of the Item. The kind must declare it. |
 | `{{`, `}}` | A literal `{` or `}`. |
 
-An action does not care whether its command is final. If the command is final, it finishes the chain (see *After a final command*). If it prints Items, Spout pushes its List: that is how one List leads to the next.
+An action does not care what its command outputs. If the command is final, it finishes the chain (see *Toast and HUD*). If it prints Items, Spout pushes its List: that is how one List leads to the next.
 
 The first action of a kind is its primary action, run with Enter. The second, if there is one, runs with Ctrl-Enter. Every action is in the Item's ActionPanel, opened with Ctrl-K.
 
@@ -154,57 +154,55 @@ Headers are read from the top of the `main` file, the header block. It ends at t
 | Header | Meaning |
 |---|---|
 | `@spout.root [--confirm] [<title> [<action title>]]` | Lists the command on the root List, as an Item titled `<title>` with one action titled `<action title>`, and runs it from there with no arguments. The title defaults to the command name and the action title to `Open`. The value is split into words like an `@spout.action` value, so a title with spaces is quoted. `--confirm` works as it does there and needs an action title, which the Alert asks with. A root command has no Item, so its titles cannot use placeholders; `{{` and `}}` still stand for `{` and `}`. |
-| `@spout.item <kind> <field>…` | Declares one kind of Item this command prints: its name and its fields, in column order. A kind name uses `a-z`, `0-9` and `-`. Repeat the header for each kind. Required unless the command is final or `@spout.detail`. |
+| `@spout.item <kind> <field>…` | Declares one kind of Item this command prints: its name and its fields, in column order. A kind name uses `a-z`, `0-9` and `-`. Repeat the header for each kind. Required when the command's output is `list`, and not allowed otherwise. |
 | `@spout.action <kind> …` | Declares one action of a kind (see *Actions*). Repeat it for each action, in order. Every kind needs at least one. |
-| `@spout.detail` | Prints text to show in a Detail instead of Items. |
-| `@spout.final [hide\|return]` | Finishes the chain instead of printing Items. The value says where Spout goes next and defaults to `hide` (see *After a final command*). |
+| `@spout.output list\|detail\|toast\|hud` | Where Spout shows what the command prints, and so where it goes next. Defaults to `list` (see *Running a command*). |
 
 At startup Spout warns, on the root List, about the following. The declaration a warning is about is ignored:
 
-- unknown headers and unknown `@spout.final` values, which are treated as `hide`,
+- unknown headers, and unknown or repeated `@spout.output` values; an unknown value is treated as `list`,
 - `@spout.root` declarations that are malformed, repeated, use an unknown flag or placeholders, or use `--confirm` without an action title; a malformed one leaves the command off the root List,
 - `@spout.item` declarations that are malformed, repeat a kind, name an unknown field or leave out `title`,
 - `@spout.action` declarations that are malformed, name an undeclared kind, use an unknown flag or placeholder, or use a field their kind does not declare,
 - kinds with no action, which are dropped,
-- commands that are neither final nor `@spout.detail` and declare no kinds, and final or `@spout.detail` commands that declare some,
-- `@spout.detail` on a final command,
+- `list` commands that declare no kinds, and commands of any other output that declare some,
 - any command an action runs that is not installed.
 
 Together, the `@spout.action` headers form the dependency graph of the installed commands.
 
 ## Running a command
 
-Spout runs the command's `main` file with its arguments and captures stdout and stderr. Arguments are the only input: root commands get none, every other command gets the arguments its action filled in, and stdin is always `/dev/null`. As a result, v1 commands cannot be interactive. The outcome depends on the exit code, the output, and whether the command is final:
+Spout runs the command's `main` file with its arguments and captures stdout and stderr. Arguments are the only input: root commands get none, every other command gets the arguments its action filled in, and stdin is always `/dev/null`. As a result, v1 commands cannot be interactive. The outcome depends on the exit code, what the command prints, and its `@spout.output`. A command whose output is `toast` or `hud` is a *final* command: it finishes the chain with a message instead of opening a view.
 
-| Exit | Command | Output | Result |
+| Exit | `@spout.output` | Prints | Result |
 |---|---|---|---|
-| 0 | final | anything | The trimmed stdout is the result message. Spout goes where `@spout.final` says. |
-| 0 | `@spout.detail` | anything | A Detail showing stdout, without its trailing newlines. |
-| 0 | not final | Items only, all of declared kinds | A List of those Items. |
-| 0 | not final | Items of kinds it does not declare | Detail listing the undeclared kinds. |
-| 0 | not final | empty | A List showing the EmptyView "No results". |
-| 0 | not final | any other line that is not an Item (see *Items*) | Detail showing the offending output. |
+| 0 | `toast`, `hud` | anything | The trimmed stdout is the result message (see *Toast and HUD*). |
+| 0 | `detail` | anything | A Detail showing stdout, without its trailing newlines. |
+| 0 | `list` | Items only, all of declared kinds | A List of those Items. |
+| 0 | `list` | Items of kinds it does not declare | Detail listing the undeclared kinds. |
+| 0 | `list` | empty | A List showing the EmptyView "No results". |
+| 0 | `list` | any other line that is not an Item (see *Items*) | Detail showing the offending output. |
 | ≠ 0 | any | anything | Detail showing stderr and the exit code. |
 
 If an action runs a command that does not exist, Spout shows a Detail with `no command <name>`.
 
 While a command runs, the current view stays on screen and a spinner appears in the bottom bar once it has run for about 150 ms (see *UI*). Only Esc and Ctrl-C work: Esc kills the command and stays on the current view; Ctrl-C kills it and quits.
 
-### After a final command
+### Toast and HUD
 
-| `@spout.final` value | CLI | macOS app (later) |
+| `@spout.output` | CLI | macOS app (later) |
 |---|---|---|
-| `hide` (or no value) | Prints the message, if any, to stdout and exits with status 0. | Hides the window and shows the message as a HUD. The next open starts at the root List. |
-| `return` | Stays on the List the action was run from, runs that List's command again and shows the message as a Toast. | Same. |
+| `toast` | Stays on the List the action was run from, runs that List's command again and shows the message as a Toast. | Same. |
+| `hud` | Prints the message, if any, to stdout and exits with status 0. | Hides the window and shows the message as a HUD. The next open starts at the root List. |
 
-In the CLI, `hide` is an exit because the macOS app will run the CLI in a terminal view, and the CLI exiting is how the app learns to hide its window.
+In the CLI, `hud` is an exit because the macOS app will run the CLI in a terminal view, and the CLI exiting is how the app learns to hide its window.
 
 ## Navigation
 
 - Spout keeps a navigation stack. The first view is the root List: an Item for every `@spout.root` command, with the title and the one action its `@spout.root` declares. A root command that is final runs straight from it, as Raycast runs commands from root search: `example/lock-screen` locks the screen on Enter.
 - Running an action whose command prints Items, or shows a Detail, pushes the result. The Item's title is added to the breadcrumb.
 - **Esc** pops back to the previous view and shows it exactly as it was: the same search text, cursor and scroll position. Spout does not re-run the previous command, because nothing has happened since it ran.
-- After a final command with `return`, Spout does re-run the List the action was run from, because the action has probably changed it. The search text stays. The cursor stays on the same Item, found by its kind and arguments; if that Item is gone, the cursor stays at the same position.
+- After a `toast` command, Spout does re-run the List the action was run from, because the action has probably changed it. The search text stays. The cursor stays on the same Item, found by its kind and arguments; if that Item is gone, the cursor stays at the same position.
 - **Esc** on the root List exits Spout with status 130.
 - **Ctrl-C** exits Spout with status 130 from any view.
 
@@ -215,7 +213,7 @@ Spout runs as one full-screen program for the whole chain, so moving between vie
 Every view ends with a bottom bar:
 
 - On the left, the breadcrumb: the titles of the Items picked so far, starting with `Spout`. The current view's title is the brightest. While an ActionPanel or Alert is open, the title of its Item is added. When the breadcrumb does not fit, its leading titles give way to `…`. For an error Detail, the current title is marked as an error.
-- While a command runs, the spinner sits on the step being opened: the title of the Item whose action runs, dim, after the breadcrumb. When the command re-runs the current List after a `return`, the spinner sits on the current view's title instead.
+- While a command runs, the spinner sits on the step being opened: the title of the Item whose action runs, dim, after the breadcrumb. When the command re-runs the current List after a `toast` command, the spinner sits on the current view's title instead.
 - A Toast replaces the breadcrumb while it shows.
 - On the right, the key hints. On a List, the first one names the primary action of the Item under the cursor, such as `↵ Quit sleep`. When the bar is too narrow, hints are dropped first, keeping the Esc hint longest; then the breadcrumb is shortened.
 
@@ -249,12 +247,12 @@ The actions of the Item under the cursor, in a box over the bottom right of the 
 
 ### Detail
 
-Full-screen plain text: the output of a `@spout.detail` command such as `spout/detail`, an error, or the message about missing root commands.
+Full-screen plain text: the output of a `@spout.output detail` command such as `spout/detail`, an error, or the message about missing root commands.
 
 | Key | Does |
 |---|---|
 | ↑, ↓, PgUp, PgDn, Space | Scroll |
-| Enter | Close Spout, like `@spout.final hide`. Exits with status 0, or 1 for an error. |
+| Enter | Close Spout, like a `hud` command. A Detail has no actions, so there is nothing else for Enter to do. Exits with status 0, or 1 for an error. |
 | Esc | Pop |
 
 ### Alert
@@ -263,7 +261,7 @@ Shown over the List before an action marked `--confirm` runs, whether from the L
 
 ### Toast
 
-A message shown in place of the breadcrumb for about 3 seconds. It is how a `return` final command's message appears.
+A message shown in place of the breadcrumb for about 3 seconds. It is how a `toast` command's message appears.
 
 ## Built-ins
 
@@ -271,9 +269,9 @@ Built-ins are ordinary commands of the `spout` owner, written in shell like any 
 
 | Command | Does | Header |
 |---|---|---|
-| `spout/open <target>` | Opens a file, app or URL with `open` on macOS or `xdg-open` on Linux. | `@spout.final` |
-| `spout/copy-to-clipboard <text>` | Copies the text with `pbcopy`, `wl-copy` or `xclip`, falling back to OSC 52. Its message is "Copied to the clipboard". | `@spout.final` |
-| `spout/detail <text>…` | Shows its arguments, one per line, in a Detail. | `@spout.detail` |
+| `spout/open <target>` | Opens a file, app or URL with `open` on macOS or `xdg-open` on Linux. | `@spout.output hud` |
+| `spout/copy-to-clipboard <text>` | Copies the text with `pbcopy`, `wl-copy` or `xclip`, falling back to OSC 52. Its message is "Copied to the clipboard". | `@spout.output hud` |
+| `spout/detail <text>…` | Shows its arguments, one per line, in a Detail. | `@spout.output detail` |
 
 The root List is not a command. Spout builds it from the root commands it found.
 

@@ -15,11 +15,11 @@ type OutcomeKind int
 const (
 	// ShowList opens a List over Outcome.Items, which may be empty.
 	ShowList OutcomeKind = iota
-	// ShowDetail shows Outcome.Text, the output of a @spout.detail command or
-	// an error. Closing it exits with Outcome.ExitCode.
+	// ShowDetail shows Outcome.Text, the output of a `@spout.output detail`
+	// command or an error. Closing it exits with Outcome.ExitCode.
 	ShowDetail
-	// Finish ends the chain. Outcome.Then says where to go next, and
-	// Outcome.Message is the command's result message.
+	// Finish ends the chain. Outcome.Output, Toast or HUD, says how to show
+	// Outcome.Message, the command's result message.
 	Finish
 	// Canceled means the run was stopped before the command finished.
 	Canceled
@@ -31,7 +31,7 @@ type Outcome struct {
 	Items    []Item
 	Text     string
 	ExitCode int
-	Then     FinalMode
+	Output   Output
 	Message  string
 }
 
@@ -69,10 +69,10 @@ func runCommand(ctx context.Context, cmd *Command, args []string) Outcome {
 		}
 		return Outcome{Kind: ShowDetail, Text: text, ExitCode: 1}
 	}
-	if cmd.Final {
-		return Outcome{Kind: Finish, Then: cmd.Then, Message: strings.TrimSpace(stdout.String())}
-	}
-	if cmd.Detail {
+	switch cmd.Output {
+	case Toast, HUD:
+		return Outcome{Kind: Finish, Output: cmd.Output, Message: strings.TrimSpace(stdout.String())}
+	case Detail:
 		return Outcome{Kind: ShowDetail, Text: strings.TrimRight(stdout.String(), "\n")}
 	}
 	items, invalid, undeclared := parseOutput(stdout.String(), cmd.Items)

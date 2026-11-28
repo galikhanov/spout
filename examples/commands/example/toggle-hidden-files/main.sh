@@ -1,6 +1,6 @@
 #!/bin/sh
 # @spout.root "Toggle Hidden Files in Finder"
-# @spout.final
+# @spout.output hud
 case "$(defaults read com.apple.finder AppleShowAllFiles 2>/dev/null)" in
   1|true|TRUE|YES) new=false ;; *) new=true ;;
 esac

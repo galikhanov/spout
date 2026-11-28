@@ -27,27 +27,31 @@ type Command struct {
 	// runs from the root List. Other Lists' actions ask only when they are
 	// marked --confirm themselves.
 	Confirm bool
-	Final   bool
-	// Detail marks a command whose output is text to show in a Detail,
-	// rather than Items.
-	Detail bool
-	// Then says where Spout goes after this command finishes. Only meaningful
-	// when Final is set.
-	Then FinalMode
+	// Output says where Spout shows what the command prints.
+	Output Output
 	// Items are the kinds of Item this command prints, from its @spout.item
 	// and @spout.action declarations.
 	Items []ItemSpec
 }
 
-// FinalMode is the value of the @spout.final header.
-type FinalMode string
+// Output is the value of the @spout.output header: where Spout shows what a
+// command prints.
+type Output string
 
 const (
-	// Hide closes Spout: the CLI exits, the macOS app hides its window.
-	Hide FinalMode = "hide"
-	// Return stays on the List the action was run from and runs it again.
-	Return FinalMode = "return"
+	// List pushes a List of the Items the command prints.
+	List Output = "list"
+	// Detail pushes a Detail showing the command's stdout.
+	Detail Output = "detail"
+	// Toast shows the message in a Toast on the List the action was run
+	// from, after running that List's command again.
+	Toast Output = "toast"
+	// HUD shows the message in a HUD and closes Spout: the CLI prints it and
+	// exits, the macOS app hides its window.
+	HUD Output = "hud"
 )
+
+var outputs = []Output{List, Detail, Toast, HUD}
 
 // Kind returns the command's declaration of the named kind, or nil.
 func (c *Command) Kind(name string) *ItemSpec {
@@ -203,7 +207,8 @@ func (r *Registry) add(name, dir string) {
 		r.warn("%s/%s: %v", name, mains[0], err)
 		return
 	}
-	cmd := &Command{Name: name, Path: path, Title: name, Then: Hide}
+	cmd := &Command{Name: name, Path: path, Title: name, Output: List}
+	outputSeen := false
 	var actions []string
 	for _, h := range headers {
 		switch h.key {
@@ -213,17 +218,17 @@ func (r *Registry) add(name, dir string) {
 				continue
 			}
 			r.parseRoot(cmd, h.value)
-		case "final":
-			cmd.Final = true
-			switch mode := FinalMode(h.value); mode {
-			case "", Hide:
-			case Return:
-				cmd.Then = mode
-			default:
-				r.warn("%s: unknown @spout.final value %q, using hide", name, h.value)
+		case "output":
+			if outputSeen {
+				r.warn("%s: @spout.output is declared twice, the first one is used", name)
+				continue
 			}
-		case "detail":
-			cmd.Detail = true
+			outputSeen = true
+			if o := Output(h.value); slices.Contains(outputs, o) {
+				cmd.Output = o
+			} else {
+				r.warn("%s: unknown @spout.output value %q (use %s), using list", name, h.value, outputNames())
+			}
 		case "item":
 			if spec, ok := r.parseItemSpec(name, h.value); ok {
 				if cmd.Kind(spec.Kind) != nil {
@@ -253,21 +258,21 @@ func (r *Registry) add(name, dir string) {
 	}
 	cmd.Items = kinds
 	switch {
-	case cmd.Final && cmd.Detail:
-		r.warn("%s: a final command shows no Detail, @spout.detail is ignored", name)
-		cmd.Detail = false
-	case cmd.Detail && len(cmd.Items) > 0:
-		r.warn("%s: a @spout.detail command prints no Items, its @spout.item headers are ignored", name)
+	case cmd.Output != List && len(cmd.Items) > 0:
+		r.warn("%s: a @spout.output %s command prints no Items, its @spout.item headers are ignored", name, cmd.Output)
 		cmd.Items = nil
-	}
-	switch {
-	case cmd.Final && len(cmd.Items) > 0:
-		r.warn("%s: a final command prints no Items, its @spout.item headers are ignored", name)
-		cmd.Items = nil
-	case !cmd.Final && !cmd.Detail && len(cmd.Items) == 0:
+	case cmd.Output == List && len(cmd.Items) == 0:
 		r.warn("%s: declares no @spout.item, so any Item it prints is an error", name)
 	}
 	r.Commands[name] = cmd
+}
+
+func outputNames() string {
+	names := make([]string, len(outputs))
+	for i, o := range outputs {
+		names[i] = string(o)
+	}
+	return strings.Join(names, ", ")
 }
 
 // parseItemSpec reads the value of an @spout.item header, `<kind> <field>…`.

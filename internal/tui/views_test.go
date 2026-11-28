@@ -46,7 +46,7 @@ func gallery(release chan struct{}) map[string]fakeCommand {
 			)
 		}},
 		"o/kill": {run: func(args []string) spout.Outcome {
-			return spout.Outcome{Kind: spout.Finish, Then: spout.Return, Message: "Quit " + args[0] + " (68453)"}
+			return spout.Outcome{Kind: spout.Finish, Output: spout.Toast, Message: "Quit " + args[0] + " (68453)"}
 		}},
 		"o/slow": {run: func([]string) spout.Outcome {
 			<-release

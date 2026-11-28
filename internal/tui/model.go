@@ -67,13 +67,12 @@ type step struct {
 
 	// overlay is the ActionPanel or Alert open over this List, about
 	// overlayItem. The panel has its own cursor; the Alert asks whether to
-	// run confirm, with the title alertTitle.
+	// run confirm, asking with its title.
 	overlay     overlayKind
 	overlayItem spout.Item
 	panelCursor int
 	panelOffset int
 	confirm     spout.Action
-	alertTitle  string
 
 	text     string
 	exitCode int
@@ -192,7 +191,7 @@ func rootStep(reg *spout.Registry, dir string) *step {
 	items := make([]spout.Item, len(roots))
 	for i, c := range roots {
 		items[i] = spout.Item{Kind: c.Name, Title: c.Title,
-			Actions: []spout.Action{{Title: "Open", Command: c.Name, Confirm: c.Confirm}}}
+			Actions: []spout.Action{{Title: c.ActionTitle, Command: c.Name, Confirm: c.Confirm}}}
 	}
 	s := &step{title: "Spout", kind: listView, items: items}
 	s.matches = filter(items, "")
@@ -423,14 +422,8 @@ func (m *Model) alertKey(k string) tea.Cmd {
 func (m *Model) runAction(it spout.Item, a spout.Action) tea.Cmd {
 	t := m.top()
 	if a.Confirm && t.overlay != alertOverlay {
-		// Every root Item's action is Open, so the Alert there asks with the
-		// command's title instead, such as "Empty Trash?".
-		title := a.Title
-		if len(m.stack) == 1 {
-			title = it.Title
-		}
 		m.leave()
-		t.overlay, t.overlayItem, t.confirm, t.alertTitle = alertOverlay, it, a, title
+		t.overlay, t.overlayItem, t.confirm = alertOverlay, it, a
 		return nil
 	}
 	t.overlay = noOverlay

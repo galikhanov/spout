@@ -52,9 +52,10 @@ func TestDiscover(t *testing.T) {
 		"// @spout.actions\n")
 	writeScript(t, dir, "jane/gh-close/main.sh", "# @spout.final return\n")
 	writeScript(t, dir, "jane/silent/main.sh", "")
-	writeScript(t, dir, "jane/trash/main.sh", "# @spout.root --confirm \"Empty Trash\"\n# @spout.root Again\n# @spout.final\n")
+	writeScript(t, dir, "jane/trash/main.sh", "# @spout.root --confirm \"Empty Trash\" \"Empty the Trash\"\n# @spout.root Again\n# @spout.final\n")
 	writeScript(t, dir, "jane/root-flag/main.sh", "# @spout.root --loud\n# @spout.final\n")
-	writeScript(t, dir, "jane/root-words/main.sh", "# @spout.root Two words\n# @spout.final\n")
+	writeScript(t, dir, "jane/root-words/main.sh", "# @spout.root One two three\n# @spout.final\n")
+	writeScript(t, dir, "jane/root-ask/main.sh", "# @spout.root --confirm Ask\n# @spout.final\n")
 	writeScript(t, dir, "jane/root-arg/main.sh", "# @spout.root \"Open {1}\"\n# @spout.final\n")
 	writeScript(t, dir, "jane/root-braces/main.sh", "# @spout.root \"{{x}}\"\n# @spout.final\n")
 	writeScript(t, dir, "jane/old/main.sh", "# @spout.start\n# @spout.title Old\n# @spout.confirm\n# @spout.final\n")
@@ -104,13 +105,13 @@ func TestDiscover(t *testing.T) {
 	if c := reg.Commands["jane/gh-close"]; c == nil || !c.Final || c.Then != Return || c.Root {
 		t.Errorf("jane/gh-close = %#v", c)
 	}
-	if c := reg.Commands["jane/trash"]; c == nil || !c.Root || !c.Confirm || c.Title != "Empty Trash" {
+	if c := reg.Commands["jane/trash"]; c == nil || !c.Root || !c.Confirm || c.Title != "Empty Trash" || c.ActionTitle != "Empty the Trash" {
 		t.Errorf("jane/trash = %#v", c)
 	}
-	if c := reg.Commands["jane/gh-repo"]; c == nil || !c.Root || c.Title != "jane/gh-repo" {
+	if c := reg.Commands["jane/gh-repo"]; c == nil || !c.Root || c.Title != "jane/gh-repo" || c.ActionTitle != "Open" {
 		t.Errorf("a root command without a title is titled by its name: %#v", c)
 	}
-	for _, n := range []string{"jane/root-flag", "jane/root-words", "jane/root-arg", "jane/old"} {
+	for _, n := range []string{"jane/root-flag", "jane/root-words", "jane/root-ask", "jane/root-arg", "jane/old"} {
 		if c := reg.Commands[n]; c == nil || c.Root {
 			t.Errorf("%s should be left off the root List: %#v", n, c)
 		}
@@ -135,7 +136,7 @@ func TestDiscover(t *testing.T) {
 			t.Errorf("built-in %s is missing", b)
 		}
 	}
-	if len(reg.Commands) != 19 {
+	if len(reg.Commands) != 20 {
 		t.Errorf("commands = %v", reg.Commands)
 	}
 
@@ -160,7 +161,8 @@ func TestDiscover(t *testing.T) {
 		"unknown header @spout.actions",
 		"jane/trash: @spout.root is declared twice",
 		"jane/root-flag: @spout.root --loud: unknown flag --loud",
-		"jane/root-words: @spout.root Two words: the title must be one word or quoted",
+		"jane/root-words: @spout.root One two three: takes a title and an action title",
+		"jane/root-ask: @spout.root --confirm Ask: --confirm needs an action title",
 		"jane/root-arg: @spout.root \"Open {1}\": a root command has no Item",
 		"jane/old: unknown header @spout.start",
 		"jane/old: unknown header @spout.title",

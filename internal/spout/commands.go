@@ -18,12 +18,14 @@ import (
 type Command struct {
 	Name string
 	Path string
-	// Root lists the command on the root List, as an Item titled Title.
-	Root  bool
-	Title string
-	// Confirm asks, with an Alert titled by Title, before the command runs
-	// from the root List. Other Lists' actions ask only when they are marked
-	// --confirm themselves.
+	// Root lists the command on the root List, as an Item titled Title whose
+	// one action is titled ActionTitle.
+	Root        bool
+	Title       string
+	ActionTitle string
+	// Confirm asks, with an Alert titled by ActionTitle, before the command
+	// runs from the root List. Other Lists' actions ask only when they are
+	// marked --confirm themselves.
 	Confirm bool
 	Final   bool
 	// Detail marks a command whose output is text to show in a Detail,
@@ -355,9 +357,14 @@ func (r *Registry) parseAction(cmd *Command, value string) {
 	spec.Actions = append(spec.Actions, a)
 }
 
-// parseRoot reads the value of an @spout.root header, `[--confirm] [<title>]`.
-// A malformed declaration is reported as a warning and ignored, which leaves
-// the command off the root List.
+// rootActionTitle is the title of a root Item's action when @spout.root
+// does not give one.
+const rootActionTitle = "Open"
+
+// parseRoot reads the value of an @spout.root header,
+// `[--confirm] [<title> [<action title>]]`. A malformed declaration is
+// reported as a warning and ignored, which leaves the command off the root
+// List.
 func (r *Registry) parseRoot(cmd *Command, value string) {
 	bad := func(format string, args ...any) {
 		r.warn("%s: @spout.root %s: %s, ignored", cmd.Name, value, fmt.Sprintf(format, args...))
@@ -372,27 +379,30 @@ func (r *Registry) parseRoot(cmd *Command, value string) {
 		bad("%v", err)
 		return
 	}
-	title := cmd.Name
-	switch len(words) {
-	case 0:
-	case 1:
-		t, err := parseTemplate(words[0])
+	if len(words) > 2 {
+		bad("takes a title and an action title, quote any title with spaces")
+		return
+	}
+	titles := []string{cmd.Name, rootActionTitle}
+	for i, w := range words {
+		t, err := parseTemplate(w)
 		if err != nil {
 			bad("%v", err)
 			return
 		}
 		if t.allArgs || t.maxArg() > 0 || len(t.fields()) > 0 {
-			bad("a root command has no Item, so its title cannot use placeholders")
+			bad("a root command has no Item, so its titles cannot use placeholders")
 			return
 		}
 		if s := plainField(t.render(Item{})); s != "" {
-			title = s
+			titles[i] = s
 		}
-	default:
-		bad("the title must be one word or quoted")
+	}
+	if confirm && titles[1] == rootActionTitle {
+		bad("--confirm needs an action title for its Alert to ask with")
 		return
 	}
-	cmd.Root, cmd.Confirm, cmd.Title = true, confirm, title
+	cmd.Root, cmd.Confirm, cmd.Title, cmd.ActionTitle = true, confirm, titles[0], titles[1]
 }
 
 // parseFlags reads the flags at the start of an @spout.action or @spout.root

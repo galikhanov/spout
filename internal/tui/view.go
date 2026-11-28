@@ -299,7 +299,7 @@ func (m *Model) detailView(th theme, t *step) []string {
 // alertDialog is the Alert: its question and the two keys, drawn on a raised
 // block, or in a border where the terminal cannot tint a background.
 func (m *Model) alertDialog(th theme, t *step) string {
-	q := m.clean(question(t.alertTitle))
+	q := m.clean(question(t.confirm.Title))
 	raised := lipgloss.NewStyle()
 	if th.tint {
 		raised = raised.Background(th.selBg)

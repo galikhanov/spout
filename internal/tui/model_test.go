@@ -27,14 +27,25 @@ type harness struct {
 // fakeCommand is a command of the test registry: its outcome for given args.
 type fakeCommand struct {
 	root, confirm bool
-	run           func(args []string) spout.Outcome
+	// actionTitle titles a root command's action, Open when empty.
+	actionTitle string
+	run         func(args []string) spout.Outcome
+}
+
+// rootCommand builds the registry entry of a fake command.
+func (c fakeCommand) rootCommand(name string) *spout.Command {
+	action := c.actionTitle
+	if action == "" {
+		action = "Open"
+	}
+	return &spout.Command{Name: name, Title: name, Root: c.root, ActionTitle: action, Confirm: c.confirm}
 }
 
 func newHarness(t *testing.T, cmds map[string]fakeCommand) *harness {
 	t.Helper()
 	reg := &spout.Registry{Commands: map[string]*spout.Command{}}
 	for name, c := range cmds {
-		reg.Commands[name] = &spout.Command{Name: name, Title: name, Root: c.root, Confirm: c.confirm}
+		reg.Commands[name] = c.rootCommand(name)
 	}
 	h := &harness{t: t}
 	h.m = New(reg, "/commands")
@@ -333,14 +344,14 @@ func TestConfirm(t *testing.T) {
 func TestConfirmRoot(t *testing.T) {
 	emptied := false
 	h := newHarness(t, map[string]fakeCommand{
-		"o/trash": {root: true, confirm: true, run: func([]string) spout.Outcome {
+		"o/trash": {root: true, confirm: true, actionTitle: "Empty the trash", run: func([]string) spout.Outcome {
 			emptied = true
 			return spout.Outcome{Kind: spout.Finish, Then: spout.Hide, Message: "Trash emptied"}
 		}},
 	})
 	h.press("enter")
-	if h.m.top().overlay != alertOverlay || !strings.Contains(h.m.View().Content, "o/trash?") {
-		t.Fatalf("a --confirm root command asks first, titled by the command:\n%s", h.m.View().Content)
+	if h.m.top().overlay != alertOverlay || !strings.Contains(h.m.View().Content, "Empty the trash?") {
+		t.Fatalf("a --confirm root command asks first, with its action title:\n%s", h.m.View().Content)
 	}
 	h.press("esc")
 	if emptied || h.m.top().overlay != noOverlay || h.quit {

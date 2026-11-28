@@ -134,7 +134,7 @@ func runViewCase(t *testing.T, c viewCase) {
 	cmds := gallery(release)
 	reg := &spout.Registry{Commands: map[string]*spout.Command{}, Warnings: c.warnings}
 	for name, fc := range cmds {
-		reg.Commands[name] = &spout.Command{Name: name, Title: name, Root: fc.root}
+		reg.Commands[name] = fc.rootCommand(name)
 	}
 	m := New(reg, "/commands")
 	m.execute = func(ctx context.Context, name string, args []string) spout.Outcome {

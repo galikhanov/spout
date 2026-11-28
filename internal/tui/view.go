@@ -1,69 +1,104 @@
 package tui
 
 import (
-	"fmt"
+	"strconv"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"spout/internal/spout"
 )
 
+// The layout has no outer frame, because the macOS app's window will be the
+// frame. Every view ends with a rule and the bottom bar; a List starts with
+// the search bar and a rule.
 const (
-	lenPrompt       = 2 // the width of the search bar's "> " prompt
 	maxWarningLines = 5
-)
-
-var (
-	dimStyle       = lipgloss.NewStyle().Faint(true)
-	boldStyle      = lipgloss.NewStyle().Bold(true)
-	pointerStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("5")).Bold(true)
-	highlightStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("6")).Bold(true)
-	toastStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("2"))
-	warningStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("3")).Faint(true)
+	// maxDetailWidth keeps Detail text at a readable measure.
+	maxDetailWidth = 96
+	// listChrome and detailChrome count the lines a List and a Detail use
+	// for anything but Items or text.
+	listChrome   = 4
+	detailChrome = 3
 )
 
 var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 
 func (m *Model) View() tea.View {
+	th := newTheme(m.dark, m.profile)
 	t := m.top()
-	lines := []string{dimStyle.Render(ansi.Truncate(m.breadcrumb(), m.width, "…"))}
+	var lines []string
 	var cursor *tea.Cursor
-	switch t.kind {
-	case listView:
-		lines = append(lines, m.input.View())
-		if m.run == nil {
-			cursor = m.input.Cursor()
-			if cursor != nil {
-				cursor.Y = 1
-			}
+
+	list := t
+	if t.kind == alertView {
+		list = m.below()
+	}
+	switch {
+	case list != nil && list.kind == listView:
+		search, x := m.searchBar(th, list, t.kind == alertView)
+		lines = append(lines, search, m.rule(th))
+		lines = append(lines, m.listLines(th, list, t.kind == alertView)...)
+		if t.kind == listView && m.run == nil {
+			cursor = tea.NewCursor(x, 0)
+			cursor.Shape = tea.CursorBar
 		}
-		lines = append(lines, m.warningLines()...)
-		lines = append(lines, m.listLines(t)...)
-	case detailView:
+	case t.kind == detailView:
 		lines = append(lines, "")
-		body := m.detailLines(t)
-		end := min(len(body), t.scroll+m.detailRows())
-		lines = append(lines, body[min(t.scroll, end):end]...)
-	case alertView:
-		lines = append(lines, "", boldStyle.Render(ansi.Truncate(question(t.title), m.width, "…")))
+		lines = append(lines, m.detailView(th, t)...)
 	}
-	for len(lines) < m.height-1 {
-		lines = append(lines, "")
+	lines = fillLines(lines, m.height-2)
+	lines = append(lines, m.rule(th), m.bottomBar(th, t))
+
+	out := strings.Join(lines, "\n")
+	if t.kind == alertView {
+		out = overlay(out, m.width, m.height, m.alertDialog(th, t))
 	}
-	lines = append(lines[:max(0, m.height-1)], m.footer(t))
-	v := tea.NewView(strings.Join(lines, "\n"))
+	v := tea.NewView(out)
 	v.AltScreen = true
 	v.Cursor = cursor
 	return v
 }
 
-func (m *Model) breadcrumb() string {
-	titles := make([]string, len(m.stack))
-	for i, s := range m.stack {
-		titles[i] = s.title
+// below is the view under the top one, which an Alert is drawn over.
+func (m *Model) below() *step {
+	if len(m.stack) < 2 {
+		return nil
 	}
-	return strings.Join(titles, " › ")
+	return m.stack[len(m.stack)-2]
+}
+
+func (m *Model) margin() int {
+	if m.width < 56 {
+		return 1
+	}
+	return 2
+}
+
+func (m *Model) rule(th theme) string {
+	return fg(th.subtle).Render(strings.Repeat("─", max(0, m.width)))
+}
+
+func fillLines(lines []string, n int) []string {
+	for len(lines) < n {
+		lines = append(lines, "")
+	}
+	return lines[:max(0, n)]
+}
+
+// breadcrumb is the titles of the Items picked so far, as plain text.
+func (m *Model) breadcrumb() string {
+	return strings.Join(m.crumbs(), " › ")
+}
+
+func (m *Model) crumbs() []string {
+	out := make([]string, len(m.stack))
+	for i, s := range m.stack {
+		out[i] = m.clean(s.title)
+	}
+	return out
 }
 
 // question turns an Alert's title, such as "Force quit sleep", into a question.
@@ -74,136 +109,343 @@ func question(title string) string {
 	return title + "?"
 }
 
-// warningLines are the startup warnings, shown on the root List only.
-func (m *Model) warningLines() []string {
-	if len(m.stack) != 1 || len(m.warnings) == 0 {
+// searchBar draws the search bar of List t and returns the column of the
+// text cursor. When the text is wider than the bar, it scrolls to keep the
+// cursor in view.
+func (m *Model) searchBar(th theme, t *step, frozen bool) (string, int) {
+	mx := m.margin()
+	prompt := fg(th.accent).Bold(true).Render("❯ ")
+	count := fg(th.muted).Render(m.count(t))
+	room := m.width - 2*mx - width(prompt)
+	if count != "" {
+		room -= width(count) + 2
+	}
+	room = max(1, room)
+
+	value, pos := m.input.Value(), m.input.Position()
+	if frozen {
+		value, pos = t.search, t.searchPos
+	}
+	var text string
+	cx := 0
+	if value == "" {
+		text = fg(th.muted).Render("Search…")
+	} else {
+		runes := []rune(value)
+		pos = min(pos, len(runes))
+		full := m.clean(value)
+		cx = width(m.clean(string(runes[:pos])))
+		start := max(0, cx-room+1)
+		text = lipgloss.NewStyle().Bold(true).Render(ansi.Cut(full, start, start+room))
+		cx -= start
+	}
+	line := strings.Repeat(" ", mx) + spread(prompt+text, count, m.width-2*mx, lipgloss.NewStyle())
+	return line, mx + width(prompt) + cx
+}
+
+// count is the number of Items a List shows, against the search bar.
+func (m *Model) count(t *step) string {
+	switch {
+	case len(t.items) == 0:
+		return ""
+	case len(t.matches) == len(t.items) && len(t.items) == 1:
+		return "1 item"
+	case len(t.matches) == len(t.items):
+		return strconv.Itoa(len(t.items)) + " items"
+	}
+	return strconv.Itoa(len(t.matches)) + " of " + strconv.Itoa(len(t.items))
+}
+
+// warnings are the startup warnings, shown on the root List only.
+func (m *Model) warnings() []string {
+	if len(m.stack) != 1 || len(m.startWarnings) == 0 {
 		return nil
 	}
-	shown := m.warnings
-	var out []string
-	if len(shown) > maxWarningLines {
-		shown = shown[:maxWarningLines-1]
+	if len(m.startWarnings) <= maxWarningLines {
+		return m.startWarnings
 	}
-	for _, w := range shown {
-		out = append(out, warningStyle.Render(ansi.Truncate("! "+w, m.width, "…")))
-	}
-	if len(m.warnings) > len(shown) {
-		out = append(out, warningStyle.Render(fmt.Sprintf("! and %d more warnings", len(m.warnings)-len(shown))))
-	}
-	return out
+	out := append([]string{}, m.startWarnings[:maxWarningLines-1]...)
+	return append(out, "and "+strconv.Itoa(len(m.startWarnings)-maxWarningLines+1)+" more warnings")
 }
 
 // listRows is how many Items fit on screen.
 func (m *Model) listRows() int {
-	return max(1, m.height-3-len(m.warningLines()))
+	return max(1, m.height-listChrome-len(m.warnings()))
 }
 
-func (m *Model) detailRows() int { return max(1, m.height-3) }
-
-func (m *Model) listLines(t *step) []string {
+// listLines draws the warnings and the visible Items of List t. A List under
+// an Alert is dimmed and shows no selection.
+func (m *Model) listLines(th theme, t *step, dimmed bool) []string {
+	mx := m.margin()
+	pad := strings.Repeat(" ", mx)
+	var out []string
+	for _, w := range m.warnings() {
+		out = append(out, pad+fg(th.warn).Render("▲ ")+fg(th.muted).Render(ansi.Truncate(m.clean(w), m.width-2*mx-2, "…")))
+	}
+	empty := func(text string) []string {
+		return append(out, "", lipgloss.PlaceHorizontal(m.width, lipgloss.Center, fg(th.muted).Render(text)))
+	}
 	switch {
 	case len(t.items) == 0:
-		return []string{"", dimStyle.Render("  No results")}
+		return empty("No results")
 	case len(t.matches) == 0:
-		return []string{"", dimStyle.Render("  No matches")}
+		return empty("No matches")
 	}
+	look := m.rowLook(th, dimmed)
 	end := min(len(t.matches), t.offset+m.listRows())
-	var out []string
 	for i := t.offset; i < end; i++ {
 		mt := t.matches[i]
-		out = append(out, m.row(t, mt, i == t.cursor))
+		out = append(out, m.row(t.items[mt.index], mt.highlight, i == t.cursor && !dimmed, look))
 	}
 	return out
 }
 
-// row draws one Item: pointer, title with highlights, dim subtitle, and dim
-// accessories against the right edge.
-func (m *Model) row(t *step, mt match, selected bool) string {
-	it := t.items[mt.index]
-	pointer := "  "
-	if selected {
-		pointer = pointerStyle.Render("›") + " "
+// rowStyle is how one kind of row, selected or not, draws its parts.
+type rowStyle struct {
+	prefix, suffix                         string
+	pad, title, match, subtitle, accessory lipgloss.Style
+}
+
+type rowLook struct{ normal, selected rowStyle }
+
+func (m *Model) rowLook(th theme, dimmed bool) rowLook {
+	mx := m.margin()
+	plain := lipgloss.NewStyle()
+	text, muted := plain, fg(th.muted)
+	if dimmed {
+		text, muted = fg(th.subtle), fg(th.subtle)
 	}
-	left := pointer + highlightTitle(it.Title, mt.highlight, selected)
+	gutter := strings.Repeat(" ", mx)
+	normal := rowStyle{
+		prefix: gutter, suffix: gutter,
+		pad: plain, title: text, match: fg(th.accent).Bold(true), subtitle: muted, accessory: muted,
+	}
+	if dimmed {
+		normal.match = text
+	}
+	// The selection is inset one cell from the window's edges, like a
+	// rounded highlight. Where a tint cannot be shown, a bar marks it.
+	inset := strings.Repeat(" ", mx-1)
+	var selected rowStyle
+	if th.tint {
+		bg := lipgloss.NewStyle().Background(th.selBg)
+		selected = rowStyle{
+			prefix: inset + bg.Render(" "), suffix: bg.Render(" ") + inset,
+			pad: bg, title: bg.Bold(true), match: bg.Foreground(th.accent).Bold(true),
+			subtitle: bg.Foreground(th.muted), accessory: bg.Foreground(th.muted),
+		}
+	} else {
+		selected = rowStyle{
+			prefix: inset + fg(th.accent).Render("▌"), suffix: " " + inset,
+			pad: plain, title: plain.Bold(true), match: fg(th.accent).Bold(true).Underline(true),
+			subtitle: muted, accessory: muted,
+		}
+	}
+	return rowLook{normal: normal, selected: selected}
+}
+
+// row draws one Item: its title with matched characters highlighted, its
+// subtitle, and its accessories against the right edge.
+func (m *Model) row(it spout.Item, hl []int, selected bool, look rowLook) string {
+	s := look.normal
+	if selected {
+		s = look.selected
+	}
+	left := m.highlight(it.Title, hl, s.title, s.match)
 	if it.Subtitle != "" {
-		left += "  " + dimStyle.Render(it.Subtitle)
+		left += s.pad.Render("  ") + s.subtitle.Render(m.clean(it.Subtitle))
 	}
 	right := ""
 	if it.Accessories != "" {
-		right = dimStyle.Render(it.Accessories)
+		right = s.accessory.Render(m.clean(it.Accessories))
 	}
-	rw := lipgloss.Width(right)
-	if rw > 0 && rw+lipgloss.Width(pointer)+4 > m.width {
-		right, rw = "", 0
-	}
-	room := m.width - rw
-	if rw > 0 {
-		room -= 2
-	}
-	left = ansi.Truncate(left, room, "…")
-	if rw == 0 {
-		return left
-	}
-	return left + strings.Repeat(" ", max(2, m.width-lipgloss.Width(left)-rw)) + right
+	inner := m.width - width(s.prefix) - width(s.suffix)
+	return s.prefix + spread(left, right, inner, s.pad) + s.suffix
 }
 
-func highlightTitle(title string, highlight []int, selected bool) string {
-	base := lipgloss.NewStyle()
-	if selected {
-		base = boldStyle
-	}
-	if len(highlight) == 0 {
-		return base.Render(title)
-	}
-	var b strings.Builder
-	next := 0
-	for i, r := range title {
-		if next < len(highlight) && highlight[next] == i {
-			b.WriteString(highlightStyle.Render(string(r)))
-			next++
-			continue
-		}
-		b.WriteString(base.Render(string(r)))
-	}
-	return b.String()
+// detailWidth is the width Detail text wraps at.
+func (m *Model) detailWidth() int {
+	return max(1, min(m.width-2*m.margin(), maxDetailWidth))
 }
 
-// detailLines is t's text wrapped to the screen width.
+func (m *Model) detailRows() int { return max(1, m.height-detailChrome) }
+
+// detailLines is t's text wrapped to the Detail width.
 func (m *Model) detailLines(t *step) []string {
-	text := strings.NewReplacer("\r\n", "\n", "\r", "", "\t", "    ").Replace(t.text)
-	return strings.Split(ansi.Wrap(text, max(1, m.width), ""), "\n")
+	text := strings.NewReplacer("\r\n", "\n", "\r", "", "\t", "    ").Replace(m.clean(t.text))
+	return strings.Split(ansi.Wrap(text, m.detailWidth(), ""), "\n")
 }
 
-func (m *Model) footer(t *step) string {
-	left := ""
-	switch {
-	case m.run != nil && m.run.spinner:
-		left = dimStyle.Render(spinnerFrames[m.frame%len(spinnerFrames)] + " Running " + m.run.name + "…")
-	case m.toast != "":
-		left = toastStyle.Render("✓ " + m.toast)
+// detailView draws the visible text of Detail t, with a scroll thumb at the
+// right edge when the text is longer than the screen.
+func (m *Model) detailView(th theme, t *step) []string {
+	pad := strings.Repeat(" ", m.margin())
+	body := m.detailLines(t)
+	rows := m.detailRows()
+	end := min(len(body), t.scroll+rows)
+	var out []string
+	for _, l := range body[min(t.scroll, end):end] {
+		out = append(out, pad+l)
 	}
-	right := dimStyle.Render(m.hints(t))
-	rw := lipgloss.Width(right)
-	left = ansi.Truncate(left, max(0, m.width-rw-2), "…")
-	return left + strings.Repeat(" ", max(1, m.width-lipgloss.Width(left)-rw)) + right
+	if len(body) > rows && rows > 1 {
+		thumb := t.scroll * (rows - 1) / (len(body) - rows)
+		out = fillLines(out, rows)
+		out[thumb] = fit(out[thumb], m.width-1, lipgloss.NewStyle()) + fg(th.accent).Render("▐")
+	}
+	return out
 }
 
-func (m *Model) hints(t *step) string {
-	back := "esc back"
-	if len(m.stack) == 1 {
-		back = "esc quit"
+// alertDialog is the Alert: its question and the two keys, drawn on a raised
+// block, or in a border where the terminal cannot tint a background.
+func (m *Model) alertDialog(th theme, t *step) string {
+	q := m.clean(question(t.title))
+	raised := lipgloss.NewStyle()
+	if th.tint {
+		raised = raised.Background(th.selBg)
 	}
+	confirm := lipgloss.NewStyle().Background(th.danger).Foreground(th.onDanger).Bold(true).Render(" ↵ Confirm ")
+	if !th.color {
+		confirm = lipgloss.NewStyle().Reverse(true).Bold(true).Render(" ↵ Confirm ")
+	}
+	cancel := raised.Foreground(th.muted).Render("  esc Cancel")
+	inner := min(max(width(q)+2, 30), m.width-10)
+	center := func(s string) string {
+		s = ansi.Truncate(s, inner, "…")
+		gap := inner - width(s)
+		return raised.Render(strings.Repeat(" ", gap/2)) + s + raised.Render(strings.Repeat(" ", gap-gap/2))
+	}
+	body := []string{center(""), center(raised.Bold(true).Render(q)), center(""), center(confirm + cancel), center("")}
+	if !th.tint {
+		return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(th.danger).Padding(0, 2).
+			Render(strings.Join(body, "\n"))
+	}
+	side := raised.Render("   ")
+	for i, l := range body {
+		body[i] = side + l + side
+	}
+	return strings.Join(body, "\n")
+}
+
+// overlay draws box over the middle of base.
+func overlay(base string, w, h int, box string) string {
+	lines := fillLines(strings.Split(base, "\n"), h)
+	boxLines := strings.Split(box, "\n")
+	x := max(0, (w-width(box))/2)
+	y := max(0, (h-len(boxLines))/2)
+	for i, l := range boxLines {
+		r := y + i
+		if r >= len(lines) {
+			break
+		}
+		left := ansi.Truncate(lines[r], x, "")
+		left += strings.Repeat(" ", max(0, x-width(left)))
+		lines[r] = left + ansi.ResetStyle + l + ansi.ResetStyle + ansi.TruncateLeft(lines[r], x+width(l), "")
+	}
+	return strings.Join(lines, "\n")
+}
+
+// bottomBar is the breadcrumb, or a Toast in its place, on the left and the
+// key hints on the right. While a command runs, the spinner sits on the step
+// being opened. When the bar is too narrow the hints go first, keeping the Esc
+// hint longest, and then the breadcrumb loses its leading titles.
+func (m *Model) bottomBar(th theme, t *step) string {
+	mx := m.margin()
+	n := m.width - 2*mx
+	pad := strings.Repeat(" ", mx)
+
+	var fitLeft func(int) string
+	var minLeft int
+	if m.toast != "" && (m.run == nil || !m.run.spinner) {
+		toast := fg(th.ok).Render("✓ ") + m.clean(m.toast)
+		fitLeft = func(room int) string { return ansi.Truncate(toast, room, "…") }
+		minLeft = width(toast)
+	} else {
+		segs := m.crumbSegments(th, t)
+		fitLeft = func(room int) string { return elideLeft(th, segs, room) }
+		minLeft = width(segs[len(segs)-1]) + 4
+	}
+	minLeft = min(minLeft, n)
+
+	pairs := m.hints(t)
+	render := func(ps [][2]string) string {
+		hs := make([]string, len(ps))
+		for i, h := range ps {
+			hs[i] = h[0] + " " + fg(th.muted).Render(h[1])
+		}
+		return strings.Join(hs, fg(th.subtle).Render("  ·  "))
+	}
+	keep := len(pairs)
+	for keep > 0 && minLeft+3+width(render(pairs[len(pairs)-keep:])) > n {
+		keep--
+	}
+	if keep == 0 {
+		return pad + fit(fitLeft(n), n, lipgloss.NewStyle())
+	}
+	right := render(pairs[len(pairs)-keep:])
+	left := fitLeft(n - width(right) - 3)
+	return pad + left + strings.Repeat(" ", max(3, n-width(left)-width(right))) + right
+}
+
+// crumbSegments styles the breadcrumb's titles: the current one brightest,
+// an error Detail's in the error colour, and the spinner on the step being
+// opened while a command runs.
+func (m *Model) crumbSegments(th theme, t *step) []string {
+	cr := m.crumbs()
+	segs := make([]string, len(cr))
+	for i, c := range cr {
+		segs[i] = fg(th.muted).Render(c)
+	}
+	last := len(segs) - 1
+	segs[last] = cr[last]
+	if t.kind == detailView && t.exitCode != 0 {
+		segs[last] = fg(th.danger).Render("✕ " + cr[last])
+	}
+	if m.run == nil || !m.run.spinner {
+		return segs
+	}
+	spin := fg(th.accent).Render(spinnerFrames[m.frame%len(spinnerFrames)]) + " "
+	// A re-run after `return`, or a run an Alert confirmed, loads the view
+	// already on screen rather than a new step.
+	if m.run.kind == pushRun && t.kind != alertView {
+		return append(segs, spin+fg(th.muted).Render(m.clean(m.run.picked.Title)))
+	}
+	segs[last] = spin + segs[last]
+	return segs
+}
+
+// elideLeft joins breadcrumb segments, replacing leading ones with an ellipsis
+// until they fit in room cells.
+func elideLeft(th theme, segs []string, room int) string {
+	sep := fg(th.subtle).Render(" › ")
+	for i := range segs {
+		parts := segs[i:]
+		if i > 0 {
+			parts = append([]string{fg(th.muted).Render("…")}, parts...)
+		}
+		if s := strings.Join(parts, sep); width(s) <= room {
+			return s
+		}
+	}
+	return ansi.Truncate(segs[len(segs)-1], room, "…")
+}
+
+// hints are the key hints of the bottom bar, as key and label pairs.
+func (m *Model) hints(t *step) [][2]string {
 	if m.run != nil {
-		return "esc stop"
+		return [][2]string{{"esc", "stop"}}
+	}
+	back := [2]string{"esc", "back"}
+	if len(m.stack) == 1 {
+		back[1] = "quit"
 	}
 	switch t.kind {
 	case detailView:
-		return "↑↓ scroll · ↵ close · " + back
+		return [][2]string{{"↑↓", "scroll"}, {"↵", "close"}, back}
 	case alertView:
-		return "↵ confirm · esc cancel"
+		return [][2]string{{"↵", "confirm"}, {"esc", "cancel"}}
 	}
 	if len(t.matches) == 0 {
-		return back
+		return [][2]string{back}
 	}
-	return "↵ open · " + back
+	return [][2]string{{"↵", "open"}, back}
 }

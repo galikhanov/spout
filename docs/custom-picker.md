@@ -12,7 +12,7 @@ Spout used fzf as its picker. These are the things fzf could not do, or could on
 | 6 | **Section headings** inside a list | Not supported. | Styling discussion | Parked. |
 | 7 | **Rows taller than one line**, such as a title with a subtitle | Not supported. | Styling discussion | Dropped: the subtitle is shown on the same line, which covers the need. |
 | 8 | **Icons** | Not supported. It would need Kitty graphics or a similar protocol. | Gap 9 | Parked. |
-| 9 | **Full control over the look** | fzf's styling options (borders, labels, colors, pointer) cover a lot, but layout stays fzf's own. | Goal of a "stunning" terminal UI | Possible now; the layout is refined separately. |
+| 9 | **Full control over the look** | fzf's styling options (borders, labels, colors, pointer) cover a lot, but layout stays fzf's own. | Goal of a "stunning" terminal UI | Done: no outer frame, the search bar first, and the breadcrumb, spinner and Toast in a bottom bar (SPEC.md, *UI*). |
 | 10 | **Previews**: final design | fzf's `--preview` works, and a provisional `@spout.preview` header used it. | Gap 10 | Parked as Item detail. The provisional header was removed. |
 | 11 | **A short title for the breadcrumb** | The breadcrumb repeated the whole display text, such as `sleep  pid 68453 · 0.0% CPU · 1 MB`. | Gap 2 | Done: the breadcrumb uses the `title` field. |
 

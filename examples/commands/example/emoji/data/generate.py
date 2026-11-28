@@ -10,8 +10,13 @@ Only single-code-point emoji are covered: Python's unicodedata has no emoji
 property and no names for multi-code-point sequences such as flags, skin
 tones or family groups.
 
-The annotations are downloaded from a pinned CLDR release each time this
-runs; Spout itself only reads emoji.tsv.
+A symbol gets the emoji variation selector (VS16) only when Unicode lists an
+emoji variation sequence for it. VS16 after any other symbol is not a valid
+sequence: terminals draw it one cell wide but measure it differently, which
+misaligns rows.
+
+The annotations and the variation sequences are downloaded from pinned CLDR
+and Unicode releases each time this runs; Spout itself only reads emoji.tsv.
 """
 import json
 import pathlib
@@ -32,11 +37,24 @@ RANGES = [
     (0x1F900, 0x1F9FF),  # supplemental symbols and pictographs
     (0x1FA70, 0x1FAFF),  # symbols and pictographs extended-A
 ]
+UNICODE_VERSION = "17.0.0"
+VARIATION_SEQUENCES_URL = (
+    f"https://www.unicode.org/Public/{UNICODE_VERSION}/ucd/emoji/emoji-variation-sequences.txt"
+)
+
 VARIATION_SELECTOR_16 = "️"  # asks for emoji rather than text presentation
 
 with urllib.request.urlopen(CLDR_URL) as resp:
     # CLDR keys are the bare characters, without a variation selector.
     annotations = json.load(resp)["annotations"]["annotations"]
+
+with urllib.request.urlopen(VARIATION_SEQUENCES_URL) as resp:
+    # Lines look like "2600 FE0F  ; emoji style; # (1.1) BLACK SUN WITH RAYS".
+    emoji_style = {
+        int(line.split()[0], 16)
+        for line in resp.read().decode("utf-8").splitlines()
+        if "FE0F" in line.split(";")[0] and not line.startswith("#")
+    }
 
 lines = []
 annotated = 0
@@ -52,7 +70,7 @@ for start, end in RANGES:
         if name != title:
             words.append(name)
         annotated += bool(cldr)
-        emoji = char + (VARIATION_SELECTOR_16 if cp < 0x1F000 else "")
+        emoji = char + (VARIATION_SELECTOR_16 if cp in emoji_style else "")
         lines.append(f"spout/copy-to-clipboard\t{emoji}  {title}\t{' '.join(words)}\t{emoji}\n")
 
 out = pathlib.Path(__file__).with_name("emoji.tsv")

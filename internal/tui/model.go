@@ -9,6 +9,8 @@ import (
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/colorprofile"
+	"github.com/charmbracelet/x/ansi"
 
 	"spout/internal/spout"
 )
@@ -96,13 +98,20 @@ type Executor func(ctx context.Context, name string, args []string) spout.Outcom
 
 // Model is the Bubble Tea model for a whole Spout session.
 type Model struct {
-	reg      *spout.Registry
-	execute  Executor
-	stack    []*step
-	input    textinput.Model
-	width    int
-	height   int
-	warnings []string
+	reg           *spout.Registry
+	execute       Executor
+	stack         []*step
+	input         textinput.Model
+	width         int
+	height        int
+	startWarnings []string
+
+	// What the terminal reported about itself: whether its background is
+	// dark, how many colours it shows, and whether it measures text by
+	// grapheme clusters (Unicode core mode, 2027).
+	dark      bool
+	profile   colorprofile.Profile
+	graphemes bool
 
 	run       *running
 	nextRunID int
@@ -122,8 +131,7 @@ type Model struct {
 // only used to explain where start commands go when there are none.
 func New(reg *spout.Registry, dir string) *Model {
 	in := textinput.New()
-	in.Prompt = "> "
-	in.Placeholder = "Search"
+	in.Prompt = ""
 	in.SetVirtualCursor(false)
 	in.Focus()
 	m := &Model{
@@ -131,10 +139,12 @@ func New(reg *spout.Registry, dir string) *Model {
 		execute: func(ctx context.Context, name string, args []string) spout.Outcome {
 			return spout.Execute(ctx, reg, name, args)
 		},
-		input:    in,
-		width:    80,
-		height:   24,
-		warnings: reg.Warnings,
+		input:         in,
+		width:         80,
+		height:        24,
+		startWarnings: reg.Warnings,
+		dark:          true,
+		profile:       colorprofile.TrueColor,
 		after: func(d time.Duration, msg tea.Msg) tea.Cmd {
 			return tea.Tick(d, func(time.Time) tea.Msg { return msg })
 		},
@@ -203,13 +213,13 @@ func (m *Model) leave() {
 	t.searchPos = m.input.Position()
 }
 
-func (m *Model) Init() tea.Cmd { return nil }
+func (m *Model) Init() tea.Cmd { return tea.RequestBackgroundColor }
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
-		m.input.SetWidth(max(1, m.width-lenPrompt))
+		m.input.SetWidth(max(1, m.width))
 		m.ensureVisible()
 		return m, nil
 	case runDoneMsg:
@@ -235,6 +245,19 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case toastExpiredMsg:
 		if msg.id == m.toastID {
 			m.toast = ""
+		}
+		return m, nil
+	case tea.BackgroundColorMsg:
+		m.dark = msg.IsDark()
+		return m, nil
+	case tea.ColorProfileMsg:
+		m.profile = msg.Profile
+		return m, nil
+	case tea.ModeReportMsg:
+		// Bubble Tea switches its renderer to grapheme widths on any answer
+		// but "not recognised", so the views measure the same way.
+		if msg.Mode == ansi.ModeUnicodeCore {
+			m.graphemes = msg.Value == ansi.ModeSet || msg.Value == ansi.ModeReset || msg.Value == ansi.ModePermanentlySet
 		}
 		return m, nil
 	case tea.KeyPressMsg:

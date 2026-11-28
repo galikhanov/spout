@@ -153,7 +153,7 @@ Spout runs the command's `main` file with the arguments `arg1 arg2 …` and capt
 
 If an Item names a command that does not exist, Spout shows a Detail with `no command <name>`.
 
-While a command runs, the current view stays on screen and a spinner appears in the bottom line once it has run for about 150 ms. Only Esc and Ctrl-C work: Esc kills the command and stays on the current view; Ctrl-C kills it and quits.
+While a command runs, the current view stays on screen and a spinner appears in the bottom bar once it has run for about 150 ms (see *UI*). Only Esc and Ctrl-C work: Esc kills the command and stays on the current view; Ctrl-C kills it and quits.
 
 ### After a final command
 
@@ -175,11 +175,18 @@ In the CLI, `hide` is an exit because the macOS app will run the CLI in a termin
 
 ## UI
 
-Spout runs as one full-screen program for the whole chain, so moving between views does not redraw the terminal from scratch. Every view has a breadcrumb at the top, made of the titles of the Items picked so far, and a bottom line with the Toast or spinner on the left and key hints on the right.
+Spout runs as one full-screen program for the whole chain, so moving between views does not redraw the terminal from scratch. It draws no outer frame, because the macOS app's window will be the frame.
+
+Every view ends with a bottom bar:
+
+- On the left, the breadcrumb: the titles of the Items picked so far, starting with `Spout`. The current view's title is the brightest. When the breadcrumb does not fit, its leading titles give way to `…`. For an error Detail, the current title is marked as an error.
+- While a command runs, the spinner sits on the step being opened: the picked Item's title, dim, after the breadcrumb. When the command re-runs the current List after a `return`, or runs what an Alert confirmed, the spinner sits on the current view's title instead.
+- A Toast replaces the breadcrumb while it shows.
+- On the right, the key hints. When the bar is too narrow, hints are dropped first, keeping the Esc hint longest; then the breadcrumb is shortened.
 
 ### List
 
-The search bar sits under the breadcrumb, and the Items below it. Each Item shows its title, then its subtitle dim, then its accessories dim and right-aligned.
+The search bar is the first line, with the number of Items on the right, and the Items are below it. Each Item shows its title, then its subtitle dim, then its accessories dim and right-aligned.
 
 Typing filters the Items. The search text is split on spaces, and an Item is shown when every word fuzzy-matches its title or keywords. Matched Items are ranked by how well they match, and matched characters in the title are highlighted. With no search text, Items keep the order their producer printed them in.
 
@@ -209,7 +216,7 @@ Shown by `spout/confirm-alert`: the title of the Item that opened it, followed b
 
 ### Toast
 
-A message shown in the bottom line for about 3 seconds. It is how a `return` final command's message appears.
+A message shown in place of the breadcrumb for about 3 seconds. It is how a `return` final command's message appears.
 
 ## Built-ins
 

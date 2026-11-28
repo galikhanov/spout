@@ -18,10 +18,9 @@ func TestExamples(t *testing.T) {
 		t.Errorf("warning: %s", w)
 	}
 	runs := map[string][]string{
-		"example/demo":            nil,
-		"example/demo-colors":     nil,
-		"example/emoji":           nil,
-		"example/process-actions": {"1", "launchd", "/sbin/launchd"},
+		"example/demo":        nil,
+		"example/demo-colors": nil,
+		"example/emoji":       nil,
 	}
 	if runtime.GOOS == "darwin" {
 		runs["example/process-list"] = nil

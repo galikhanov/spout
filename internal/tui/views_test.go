@@ -22,26 +22,27 @@ import (
 // Regenerate the files with `go test ./internal/tui -run TestView -update`.
 
 // gallery is a set of fake commands with every kind of view: a List with
-// subtitles and accessories, an ActionPanel, an Alert, a Toast, a long
-// Detail, an error, emoji, and a command that blocks until release is closed.
+// subtitles and accessories whose Items have an ActionPanel and an Alert, a
+// Toast, a long Detail, an error, emoji, and a command that blocks until
+// release is closed.
 func gallery(release chan struct{}) map[string]fakeCommand {
 	long := strings.Repeat("Commands print lines; each line names the next command to run and the arguments to give it.\n\n", 12)
 	return map[string]fakeCommand{
 		"o/procs": {start: true, run: func([]string) spout.Outcome {
+			proc := func(name, pid, usage string) spout.Item {
+				force := act("Force quit "+name, "o/kill", name)
+				force.Confirm = true
+				return spout.Item{Kind: "proc", Title: name, Subtitle: "pid " + pid, Accessories: usage, Args: []string{name},
+					Actions: []spout.Action{act("Quit "+name, "o/kill", name), force, act("Copy PID", spout.CopyCommand, pid)}}
+			}
 			return list(
-				spout.Item{Command: "o/actions", Title: "Safari", Subtitle: "pid 412", Accessories: "12.5% CPU · 820 MB", Args: []string{"Safari"}},
-				spout.Item{Command: "o/actions", Title: "Terminal", Subtitle: "pid 98", Accessories: "3.1% CPU · 210 MB", Args: []string{"Terminal"}},
-				spout.Item{Command: "o/actions", Title: "sleep", Subtitle: "pid 68453", Accessories: "0.0% CPU · 1 MB", Args: []string{"sleep"}},
-				spout.Item{Command: "o/actions", Title: "a process with a very long name that will not fit on one line", Subtitle: "pid 7", Accessories: "0.1% CPU · 4 MB", Args: []string{"long"}},
-				spout.Item{Command: "o/slow", Title: "Refresh", Subtitle: "takes a moment"},
-				spout.Item{Command: "o/fail", Title: "Fail on purpose"},
-				spout.Item{Command: "spout/detail", Title: "Read the manual", Args: []string{long}},
-			)
-		}},
-		"o/actions": {actions: true, run: func(args []string) spout.Outcome {
-			return list(
-				item("o/kill", "Quit "+args[0], args[0]),
-				item(spout.ConfirmAlertCommand, "Force quit "+args[0], "o/kill", args[0]),
+				proc("Safari", "412", "12.5% CPU · 820 MB"),
+				proc("Terminal", "98", "3.1% CPU · 210 MB"),
+				proc("sleep", "68453", "0.0% CPU · 1 MB"),
+				proc("a process with a very long name that will not fit on one line", "7", "0.1% CPU · 4 MB"),
+				spout.Item{Kind: "task", Title: "Refresh", Subtitle: "takes a moment", Actions: []spout.Action{act("Refresh", "o/slow")}},
+				spout.Item{Kind: "task", Title: "Fail on purpose", Actions: []spout.Action{act("Fail", "o/fail")}},
+				spout.Item{Kind: "task", Title: "Read the manual", Actions: []spout.Action{act("Read", spout.DetailCommand, long)}},
 			)
 		}},
 		"o/kill": {run: func(args []string) spout.Outcome {
@@ -56,9 +57,9 @@ func gallery(release chan struct{}) map[string]fakeCommand {
 		}},
 		"o/emoji": {start: true, run: func([]string) spout.Outcome {
 			return list(
-				spout.Item{Command: "o/kill", Title: "☀️  sun", Accessories: "☀️ ⚓️ ♌️"},
-				spout.Item{Command: "o/kill", Title: "⚓️  anchor"},
-				spout.Item{Command: "o/kill", Title: "😀  grinning face"},
+				spout.Item{Kind: "emoji", Title: "☀️  sun", Accessories: "☀️ ⚓️ ♌️", Actions: []spout.Action{act("Copy", spout.CopyCommand, "☀️")}},
+				spout.Item{Kind: "emoji", Title: "⚓️  anchor", Actions: []spout.Action{act("Copy", spout.CopyCommand, "⚓️")}},
+				spout.Item{Kind: "emoji", Title: "😀  grinning face", Actions: []spout.Action{act("Copy", spout.CopyCommand, "😀")}},
 			)
 		}},
 		"o/empty": {start: true, run: func([]string) spout.Outcome { return list() }},
@@ -104,16 +105,17 @@ func TestView(t *testing.T) {
 			{send: keys("a very long search text that scrolls"), until: "No matches"}}},
 		{name: "no_matches", steps: []viewStep{{send: keys("procs", "enter"), until: "Safari"}, {send: keys("zzz"), until: "No matches"}}},
 		{name: "no_results", steps: []viewStep{{send: keys("o/empty", "enter"), until: "No results"}}},
-		{name: "actions", steps: []viewStep{{send: keys("procs", "enter"), until: "Safari"}, {send: keys("enter"), until: "Force quit"}}},
-		{name: "alert", steps: []viewStep{{send: keys("procs", "enter"), until: "Safari"}, {send: keys("enter"), until: "Force quit"},
+		{name: "actions", steps: []viewStep{{send: keys("procs", "enter"), until: "Safari"}, {send: keys("down", "ctrl+k"), until: "Force quit"}}},
+		{name: "actions_ascii", steps: []viewStep{{send: []tea.Msg{tea.ColorProfileMsg{Profile: colorprofile.Ascii}}},
+			{send: keys("procs", "enter"), until: "Safari"}, {send: keys("ctrl+k", "down"), until: "Force quit"}}},
+		{name: "alert", steps: []viewStep{{send: keys("procs", "enter"), until: "Safari"}, {send: keys("ctrl+k"), until: "Force quit"},
 			{send: keys("down", "enter"), until: "Confirm"}}},
-		{name: "toast", steps: []viewStep{{send: keys("procs", "enter"), until: "Safari"}, {send: keys("down", "down", "enter"), until: "Quit sleep"},
-			{send: keys("enter"), until: "(68453)"}}},
+		{name: "toast", steps: []viewStep{{send: keys("procs", "enter"), until: "Safari"}, {send: keys("down", "down", "enter"), until: "(68453)"}}},
 		{name: "spinner", steps: []viewStep{{send: keys("procs", "enter"), until: "Safari"}, {send: keys("Refresh", "enter"), until: "⠋"}}},
 		{name: "detail", steps: []viewStep{{send: keys("procs", "enter"), until: "Safari"}, {send: keys("manual", "enter"), until: "scroll"},
 			{send: keys("pgdown"), until: "▐"}}},
 		{name: "error", steps: []viewStep{{send: keys("procs", "enter"), until: "Safari"}, {send: keys("Fail", "enter"), until: "on purpose"}}},
-		{name: "narrow", width: 40, height: 12, steps: []viewStep{{send: keys("procs", "enter"), until: "Safari"}, {send: keys("down", "down", "enter"), until: "Force"}}},
+		{name: "narrow", width: 40, height: 12, steps: []viewStep{{send: keys("procs", "enter"), until: "Safari"}, {send: keys("down", "down", "ctrl+k"), until: "Force"}}},
 		{name: "light", steps: []viewStep{{send: []tea.Msg{tea.BackgroundColorMsg{Color: color.White}}}, {send: keys("procs", "enter"), until: "Safari"}}},
 		{name: "ansi16", steps: []viewStep{{send: []tea.Msg{tea.ColorProfileMsg{Profile: colorprofile.ANSI}}}, {send: keys("procs", "enter"), until: "Safari"}}},
 		{name: "no_color", steps: []viewStep{{send: []tea.Msg{tea.ColorProfileMsg{Profile: colorprofile.Ascii}}}, {send: keys("procs", "enter"), until: "Safari"}}},
@@ -132,7 +134,7 @@ func runViewCase(t *testing.T, c viewCase) {
 	cmds := gallery(release)
 	reg := &spout.Registry{Commands: map[string]*spout.Command{}, Warnings: c.warnings}
 	for name, fc := range cmds {
-		reg.Commands[name] = &spout.Command{Name: name, Title: name, Start: fc.start, Actions: fc.actions}
+		reg.Commands[name] = &spout.Command{Name: name, Title: name, Start: fc.start}
 	}
 	m := New(reg, "/commands")
 	m.execute = func(ctx context.Context, name string, args []string) spout.Outcome {

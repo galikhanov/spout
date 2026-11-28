@@ -1,16 +1,16 @@
 # Spout — CLI spec (v1)
 
-Spout is a keyboard launcher where every plugin is a plain executable. Commands print lines; each line names the next command to run and the arguments to give it. Spout shows the lines in a List, runs the command of the Item you pick, and repeats until a final command finishes the chain.
+Spout is a keyboard launcher where every plugin is a plain executable. Commands print lines, and each line is an Item. The command's header says which actions each kind of Item has: what to run, with which arguments. Spout shows the Items in a List and runs an action of the Item you pick. An action that runs another producer opens its List, and the chain goes on until a final command finishes it.
 
 v1 is the CLI only. A macOS app (hotkey, floating panel, terminal surface) will wrap it later.
 
-UI elements use Raycast's names: List, Item, Detail, Alert, ActionPanel, Toast and HUD.
+UI elements use Raycast's names: List, Item, Detail, Alert, ActionPanel, Action, Toast and HUD.
 
 ## Example
 
 ```
-example/demo  ──List──▶  example/demo-colors  ──List──▶  spout/detail "You picked green."
-(start)                                                   (built-in)
+example/demo  ──Pick a color──▶  example/demo-colors  ──Show──▶  spout/detail "You picked green."
+(start)                                                          (built-in)
 ```
 
 `~/.config/spout/commands/example/demo/main.sh`
@@ -19,29 +19,48 @@ example/demo  ──List──▶  example/demo-colors  ──List──▶  spo
 #!/bin/sh
 # @spout.start
 # @spout.title Demo
-# @spout.item spout/detail title
-# @spout.item spout/copy-to-clipboard title
-# @spout.item example/demo-colors title subtitle
-printf 'spout/detail\tShow a message\tHello from Spout!\\nThis is the second line.\n'
-printf 'spout/copy-to-clipboard\tCopy "hello" to the clipboard\thello\n'
-printf 'example/demo-colors\tPick a color\tred, green or blue\n'
+# @spout.item message title
+# @spout.item text title
+# @spout.item colors title subtitle
+# @spout.action message "Show" spout/detail {1}
+# @spout.action text "Copy" spout/copy-to-clipboard {1}
+# @spout.action colors "Pick a color" example/demo-colors
+printf 'message\tShow a message\tHello from Spout!\\nThis is the second line.\n'
+printf 'text\tCopy "hello" to the clipboard\thello\n'
+printf 'colors\tPick a color\tred, green or blue\n'
 ```
 
 `~/.config/spout/commands/example/demo-colors/main.sh`
 
 ```sh
 #!/bin/sh
-# @spout.item spout/detail title
+# @spout.item color title
+# @spout.action color "Show" spout/detail "You picked {title}."
+# @spout.action color "Copy {title}" spout/copy-to-clipboard {title}
 for c in red green blue; do
-  printf 'spout/detail\t%s\tYou picked %s.\n' "$c" "$c"
+  printf 'color\t%s\n' "$c"
 done
 ```
 
-A chain with an ActionPanel, from `examples/commands/example/`:
+A List whose Items have several actions, from `examples/commands/example/`:
 
 ```
-example/process-list  ──List──▶  example/process-actions  ──ActionPanel──▶  example/process-kill
-(start)                                                                      (final return)
+example/process-list  ──Quit sleep──▶  example/process-kill
+(start)                                (final return)
+```
+
+`example/process-list/main.sh` (shortened)
+
+```sh
+#!/bin/sh
+# @spout.start
+# @spout.title Kill Process
+# @spout.item process title subtitle keywords accessories
+# @spout.action process "Quit {title}" example/process-kill {1} TERM {title}
+# @spout.action process --confirm "Force quit {title}" example/process-kill {1} KILL {title}
+# @spout.action process "Copy PID" spout/copy-to-clipboard {1}
+# @spout.action process "Copy path" spout/copy-to-clipboard {2}
+printf 'process\t%s\tpid %s\t%s\t%s\t%s\t%s\n' "$name" "$pid" "$pid" "$usage" "$pid" "$path"
 ```
 
 `example/process-kill/main.sh`
@@ -54,23 +73,19 @@ case $2 in KILL) verb="Force quit" ;; *) verb=Quit ;; esac
 echo "$verb $3 ($1)"
 ```
 
-After a kill, Spout skips the ActionPanel, runs `example/process-list` again and shows the message, such as `Quit sleep (68453)`, as a Toast.
+Enter quits the process under the cursor and Ctrl-Enter force quits it after an Alert. Ctrl-K opens the ActionPanel with all four actions. After a kill, Spout runs `example/process-list` again and shows the message, such as `Quit sleep (68453)`, as a Toast.
 
 ## Items
 
-Every line a command prints is an Item. Its producer declares the shape of each kind of Item it prints with an `@spout.item` header (see *Headers*):
-
-```sh
-# @spout.item example/process-actions title subtitle keywords accessories
-```
+Every line a command prints is an Item:
 
 ```
-command<TAB>field1<TAB>field2…<TAB>arg1<TAB>arg2…
+kind<TAB>field1<TAB>field2…<TAB>arg1<TAB>arg2…
 ```
 
-- `command` is the full name of the command to run when the Item is picked. The producer must declare it with `@spout.item`.
-- The fields follow, in the order the declaration lists them.
-- Every remaining column is an argument. Arguments are never shown or matched; they are passed to the command as `$1`, `$2`, …, and how many there are is up to the producer and the command.
+- `kind` names one of the kinds the producer declares with `@spout.item` (see *Headers*). A kind is a label local to its producer, like a variable name: two producers can both have a kind called `file`, and they have nothing to do with each other. One List can mix several kinds.
+- The fields follow, in the order the kind's declaration lists them.
+- Every remaining column is an argument. Arguments are never shown or matched; actions pick them by position (see *Actions*). How many there are is up to the producer.
 - Inside any column, `\t`, `\n` and `\\` are decoded. Real tabs and newlines cannot appear in a column, so producers must escape or strip them.
 
 | Field | Meaning |
@@ -85,17 +100,34 @@ Fields are plain text: ANSI escape sequences are removed, and decoded tabs and n
 The output is an error (see *Running a command*) if any line:
 
 - has no tab,
-- names a command the producer does not declare,
-- has fewer columns than its declaration needs, or
+- names a kind the producer does not declare,
+- has fewer columns than its kind's fields need,
+- has fewer arguments than its kind's actions use, or
 - has an empty title.
 
-An Item for `spout/confirm-alert` names two commands: `spout/confirm-alert` itself and, in its first argument, the command it runs. The producer declares both:
+## Actions
+
+An action is what an Item does: a title, the command it runs and that command's arguments. Each kind declares its actions in order with `@spout.action`, and every Item of that kind gets them:
 
 ```sh
-# @spout.item spout/confirm-alert title
-# @spout.item example/process-kill title
-printf 'spout/confirm-alert\tForce quit %s\texample/process-kill\t%s\tKILL\t%s\n' "$name" "$pid" "$name"
+# @spout.action <kind> [--confirm] <title> <command> [<arg>…]
 ```
+
+- The value is split into words like a shell would: words are separated by spaces, `"…"` and `'…'` quote, and a backslash escapes the next character outside single quotes. Nothing is expanded.
+- `--confirm` asks before running the action, with an Alert titled by the action's title (see *Alert*). It is for actions that cannot be undone, such as Force quit.
+- `<command>` is the full name of a command or a built-in.
+- The title and the arguments are templates, filled in from the Item:
+
+| Placeholder | Becomes |
+|---|---|
+| `{1}`, `{2}`, … | The Item's first, second, … argument. |
+| `{@}` | All of the Item's arguments, each as its own argument. Only allowed as a whole argument, and not in the title. |
+| `{title}`, `{subtitle}`, `{keywords}`, `{accessories}` | That field of the Item. The kind must declare it. |
+| `{{`, `}}` | A literal `{` or `}`. |
+
+An action does not care whether its command is final. If the command is final, it finishes the chain (see *After a final command*). If it prints Items, Spout pushes its List: that is how one List leads to the next.
+
+The first action of a kind is its primary action, run with Enter. The second, if there is one, runs with Ctrl-Enter. Every action is in the Item's ActionPanel, opened with Ctrl-K.
 
 ## Commands
 
@@ -115,43 +147,45 @@ printf 'spout/confirm-alert\tForce quit %s\texample/process-kill\t%s\tKILL\t%s\n
 - Everything else in a command folder belongs to that command, such as data files and helper scripts. Commands do not share files.
 - Files directly in an owner folder, and hidden files and folders anywhere, are ignored.
 - The `spout` owner is reserved for built-ins. A folder `commands/spout/` is ignored, and Spout warns about it.
-- Items always use full names. `gh-pr` inside `jane/gh-repo` does not resolve to `jane/gh-pr`.
+- Actions always use full names. `gh-pr` inside `jane/gh-repo` does not resolve to `jane/gh-pr`.
 
 ### Headers
 
-Spout reads any line in the first 20 lines of the `main` file that contains `@spout.<key>` followed by an optional value. The comment syntax around it does not matter (`#`, `//`, …).
+Headers are read from the top of the `main` file, the header block. It ends at the first line that is not blank, not a comment (starting with `#`, `//`, `--`, `;`, `/*` or `*`) and does not contain `@spout.`. In the block, any line that contains `@spout.<key>` followed by an optional value is a header. The comment syntax around it does not matter.
 
 | Header | Meaning |
 |---|---|
 | `@spout.start` | Listed on the root List. Run with no arguments. |
 | `@spout.title <text>` | The title of its Item on the root List. Defaults to the command name. |
-| `@spout.item <command> <field>…` | Declares one kind of Item this command prints: the command it names and its fields, in column order. Repeat the header for each command. Required unless the command is final. Commands those commands use are declared in their own files. |
-| `@spout.actions` | The List is an ActionPanel: actions about one Item. `@spout.final return` skips it. |
+| `@spout.item <kind> <field>…` | Declares one kind of Item this command prints: its name and its fields, in column order. A kind name uses `a-z`, `0-9` and `-`. Repeat the header for each kind. Required unless the command is final. |
+| `@spout.action <kind> …` | Declares one action of a kind (see *Actions*). Repeat it for each action, in order. Every kind needs at least one. |
 | `@spout.final [hide\|return]` | Finishes the chain instead of printing Items. The value says where Spout goes next and defaults to `hide` (see *After a final command*). |
 
-At startup Spout warns, on the root List, about:
+At startup Spout warns, on the root List, about the following. The declaration a warning is about is ignored:
 
 - unknown headers and unknown `@spout.final` values, which are treated as `hide`,
-- `@spout.item` declarations that are malformed, repeat a command, name an unknown field or leave out `title`, which are ignored,
-- commands that are not final and declare no Items, and final commands that declare some,
-- any command named in `@spout.item` that is not installed.
+- `@spout.item` declarations that are malformed, repeat a kind, name an unknown field or leave out `title`,
+- `@spout.action` declarations that are malformed, name an undeclared kind, use an unknown flag or placeholder, or use a field their kind does not declare,
+- kinds with no action, which are dropped,
+- commands that are not final and declare no kinds, and final commands that declare some,
+- any command an action runs that is not installed.
 
-Together, the `@spout.item` headers form the dependency graph of the installed commands.
+Together, the `@spout.action` headers form the dependency graph of the installed commands.
 
 ## Running a command
 
-Spout runs the command's `main` file with the arguments `arg1 arg2 …` and captures stdout and stderr. Arguments are the only input: start commands get none, every other command gets the decoded arguments of the picked Item, and stdin is always `/dev/null`. As a result, v1 commands cannot be interactive. The outcome depends on the exit code, the output, and whether the command is final:
+Spout runs the command's `main` file with its arguments and captures stdout and stderr. Arguments are the only input: start commands get none, every other command gets the arguments its action filled in, and stdin is always `/dev/null`. As a result, v1 commands cannot be interactive. The outcome depends on the exit code, the output, and whether the command is final:
 
 | Exit | Command | Output | Result |
 |---|---|---|---|
 | 0 | final | anything | The trimmed stdout is the result message. Spout goes where `@spout.final` says. |
-| 0 | not final | Items only, all matching its `@spout.item` declarations | A List of those Items. |
-| 0 | not final | Items naming a command it does not declare | Detail listing the undeclared commands. |
+| 0 | not final | Items only, all of declared kinds | A List of those Items. |
+| 0 | not final | Items of kinds it does not declare | Detail listing the undeclared kinds. |
 | 0 | not final | empty | A List showing the EmptyView "No results". |
 | 0 | not final | any other line that is not an Item (see *Items*) | Detail showing the offending output. |
 | ≠ 0 | any | anything | Detail showing stderr and the exit code. |
 
-If an Item names a command that does not exist, Spout shows a Detail with `no command <name>`.
+If an action runs a command that does not exist, Spout shows a Detail with `no command <name>`.
 
 While a command runs, the current view stays on screen and a spinner appears in the bottom bar once it has run for about 150 ms (see *UI*). Only Esc and Ctrl-C work: Esc kills the command and stays on the current view; Ctrl-C kills it and quits.
 
@@ -160,16 +194,16 @@ While a command runs, the current view stays on screen and a spinner appears in 
 | `@spout.final` value | CLI | macOS app (later) |
 |---|---|---|
 | `hide` (or no value) | Prints the message, if any, to stdout and exits with status 0. | Hides the window and shows the message as a HUD. The next open starts at the root List. |
-| `return` | Goes back to the List the Item was picked from, skipping ActionPanels and Alerts, runs that List's command again and shows the message as a Toast. | Same. |
+| `return` | Stays on the List the action was run from, runs that List's command again and shows the message as a Toast. | Same. |
 
 In the CLI, `hide` is an exit because the macOS app will run the CLI in a terminal view, and the CLI exiting is how the app learns to hide its window.
 
 ## Navigation
 
-- Spout keeps a navigation stack. The first view is the root List: an Item for every `@spout.start` command, titled with its `@spout.title`.
-- **Enter** in a List runs the picked Item's command with its arguments and pushes the result.
+- Spout keeps a navigation stack. The first view is the root List: an Item for every `@spout.start` command, titled with its `@spout.title`, with one action, Open.
+- Running an action whose command prints Items, or shows a Detail, pushes the result. The Item's title is added to the breadcrumb.
 - **Esc** pops back to the previous view and shows it exactly as it was: the same search text, cursor and scroll position. Spout does not re-run the previous command, because nothing has happened since it ran.
-- After a final command with `return`, Spout does re-run the List it lands on, because the action has probably changed it. The search text stays. The cursor stays on the same Item, found by its command and arguments; if that Item is gone, the cursor stays at the same position.
+- After a final command with `return`, Spout does re-run the List the action was run from, because the action has probably changed it. The search text stays. The cursor stays on the same Item, found by its kind and arguments; if that Item is gone, the cursor stays at the same position.
 - **Esc** on the root List exits Spout with status 130.
 - **Ctrl-C** exits Spout with status 130 from any view.
 
@@ -179,10 +213,10 @@ Spout runs as one full-screen program for the whole chain, so moving between vie
 
 Every view ends with a bottom bar:
 
-- On the left, the breadcrumb: the titles of the Items picked so far, starting with `Spout`. The current view's title is the brightest. When the breadcrumb does not fit, its leading titles give way to `…`. For an error Detail, the current title is marked as an error.
-- While a command runs, the spinner sits on the step being opened: the picked Item's title, dim, after the breadcrumb. When the command re-runs the current List after a `return`, or runs what an Alert confirmed, the spinner sits on the current view's title instead.
+- On the left, the breadcrumb: the titles of the Items picked so far, starting with `Spout`. The current view's title is the brightest. While an ActionPanel or Alert is open, the title of its Item is added. When the breadcrumb does not fit, its leading titles give way to `…`. For an error Detail, the current title is marked as an error.
+- While a command runs, the spinner sits on the step being opened: the title of the Item whose action runs, dim, after the breadcrumb. When the command re-runs the current List after a `return`, the spinner sits on the current view's title instead.
 - A Toast replaces the breadcrumb while it shows.
-- On the right, the key hints. When the bar is too narrow, hints are dropped first, keeping the Esc hint longest; then the breadcrumb is shortened.
+- On the right, the key hints. On a List, the first one names the primary action of the Item under the cursor, such as `↵ Quit sleep`. When the bar is too narrow, hints are dropped first, keeping the Esc hint longest; then the breadcrumb is shortened.
 
 ### List
 
@@ -194,11 +228,23 @@ When the search text matches nothing, the EmptyView "No matches" is shown and En
 
 | Key | Does |
 |---|---|
-| ↑ / Ctrl-P / Ctrl-K, ↓ / Ctrl-N / Ctrl-J | Move the cursor |
+| ↑ / Ctrl-P, ↓ / Ctrl-N / Ctrl-J | Move the cursor |
 | PgUp, PgDn | Move the cursor a page |
-| Enter | Run the Item under the cursor |
+| Enter | Run the primary action of the Item under the cursor |
+| Ctrl-Enter | Run its second action, if it has one. Needs a terminal that reports Ctrl-Enter, such as Ghostty, kitty, WezTerm or iTerm2; elsewhere it reaches Spout as Enter. |
+| Ctrl-K | Open the ActionPanel |
 | Esc | Pop |
 | ←, →, Ctrl-A, Ctrl-E, Ctrl-U, Ctrl-W, Backspace, … | Edit the search text |
+
+### ActionPanel
+
+The actions of the Item under the cursor, in a box over the bottom right of the List, which is dimmed behind it. The List's search text and cursor stay as they are. Each row is an action's title. The first two rows show `↵` and `ctrl-↵`, the keys that run them straight from the List. The panel is as tall as its actions, up to 8 rows, and scrolls past that. It has no search.
+
+| Key | Does |
+|---|---|
+| ↑ / Ctrl-P, ↓ / Ctrl-N | Move the cursor |
+| Enter, Ctrl-Enter | Run the action under the cursor |
+| Esc, Ctrl-K | Close the panel |
 
 ### Detail
 
@@ -212,7 +258,7 @@ Full-screen plain text: the text of `spout/detail`, an error, or the message abo
 
 ### Alert
 
-Shown by `spout/confirm-alert`: the title of the Item that opened it, followed by the hints "↵ confirm · esc cancel". Enter runs the confirmed command; Esc pops.
+Shown over the List before an action marked `--confirm` runs, whether from the List or the ActionPanel: the action's title as a question, such as "Force quit sleep?", followed by "↵ confirm · esc cancel". Enter runs the action; Esc goes back to the List.
 
 ### Toast
 
@@ -224,8 +270,7 @@ A message shown in place of the breadcrumb for about 3 seconds. It is how a `ret
 |---|---|---|
 | `spout/open <target>` | Opens a file, app or URL with `open` on macOS or `xdg-open` on Linux. | `hide` |
 | `spout/copy-to-clipboard <text>` | Copies the text with `pbcopy`, `wl-copy` or `xclip`, falling back to OSC 52. | `hide`, with the message "Copied to the clipboard" |
-| `spout/detail <text>` | Shows the text in a Detail. | — |
-| `spout/confirm-alert <command> <arg>…` | Shows an Alert asking whether to run `<command>` with the arguments that follow. | Like an ActionPanel, `@spout.final return` skips it. |
+| `spout/detail <text>…` | Shows its arguments, one per line, in a Detail. | — |
 
 ## Implementation
 
@@ -241,18 +286,19 @@ These are deliberately out of v1. Each can be added later without breaking exist
 - **List modes:**
   - Skipping the List for a single Item, for example with a `!command` prefix. This is why `!` is not allowed in names.
   - A live List that re-runs its producer on every keypress, with a debounce. The calculator needs this. It is also how a producer would match fields other than the title and keywords.
+- **Action shortcuts:** keys for actions past the second, like Raycast's `shortcut`, as another `@spout.action` flag.
+- **Per-Item actions:** hiding some of a kind's actions on one Item. Today a producer declares a second kind instead.
 - **Item detail:** a pane next to the List describing the highlighted Item, like Raycast's `List.Item.Detail`.
 - **Sections:** headings that group the Items of a List.
 - **Real columns:** several accessories, each aligned as its own column.
 - **Icons.**
 - **Markdown in Detail.**
 - **Named or typed arguments**, declared in `@spout.item` and checked by Spout.
-- **Distribution:** a store that lists start commands. Installing one installs every command it reaches through `@spout.item`; uninstalling removes the commands no other installed start command reaches. Versions are per owner source, a commit or tag of the owner's repository.
+- **Distribution:** a store that lists start commands. Installing one installs every command it reaches through `@spout.action`; uninstalling removes the commands no other installed start command reaches. Versions are per owner source, a commit or tag of the owner's repository.
 - **Short names and aliases**, such as `gh-pr` when only one owner has it.
 - **External tools** such as `gh` or `qalc`, declared and checked before running.
 - **Caching and generated data.**
 - **Root List:** showing a command's Items directly on the root List, for example apps.
-- **Types:** Item types that are not command names, such as `file` with several consumers.
 - **Interactive commands:** an `@spout.tty` header that hands the terminal to the command uncaptured, so it can prompt or run `ssh`/`vim`. Such a command still gets its input through arguments.
 - **Clipboard history.**
 - **The macOS app:** SwiftTerm terminal view, global hotkey and floating panel. It starts `spout` through the user's login shell so `PATH` matches their terminal.

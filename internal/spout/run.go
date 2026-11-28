@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
-	"slices"
 	"strings"
 )
 
@@ -18,8 +17,6 @@ const (
 	ShowList OutcomeKind = iota
 	// ShowDetail shows Outcome.Text. Closing it exits with Outcome.ExitCode.
 	ShowDetail
-	// ShowAlert asks whether to run Outcome.Confirm.
-	ShowAlert
 	// Finish ends the chain. Outcome.Then says where to go next, and
 	// Outcome.Message is the command's result message.
 	Finish
@@ -33,7 +30,6 @@ type Outcome struct {
 	Items    []Item
 	Text     string
 	ExitCode int
-	Confirm  Item
 	Then     FinalMode
 	Message  string
 }
@@ -79,13 +75,12 @@ func runCommand(ctx context.Context, cmd *Command, args []string) Outcome {
 		return Outcome{Kind: Finish, Then: cmd.Then, Message: strings.TrimSpace(stdout.String())}
 	}
 	items, invalid, undeclared := parseOutput(stdout.String(), cmd.Items)
-	undeclared = appendConfirmTargets(undeclared, cmd, items)
 	if len(undeclared) > 0 {
 		var example strings.Builder
 		for _, n := range undeclared {
-			fmt.Fprintf(&example, "\n# @spout.item %s title", n)
+			fmt.Fprintf(&example, "\n# @spout.item %s title\n# @spout.action %s \"Show\" spout/detail {title}", n, n)
 		}
-		text := fmt.Sprintf("%s printed Items for commands it does not declare: %s\n\nDeclare each one in its header, for example:\n%s",
+		text := fmt.Sprintf("%s printed Items of kinds it does not declare: %s\n\nDeclare each one and its actions in its header, for example:\n%s",
 			cmd.Name, strings.Join(undeclared, ", "), example.String())
 		return Outcome{Kind: ShowDetail, Text: text, ExitCode: 1}
 	}
@@ -97,26 +92,15 @@ func runCommand(ctx context.Context, cmd *Command, args []string) Outcome {
 		var decls strings.Builder
 		for _, s := range cmd.Items {
 			fmt.Fprintf(&decls, "\n# @spout.item %s", s)
+			if n := s.minArgs(); n > 0 {
+				fmt.Fprintf(&decls, "   (its actions use %d argument(s))", n)
+			}
 		}
-		text := fmt.Sprintf("%s printed %d line(s) that are not Items:\n\n%s\n\nEach line must be the command, the fields its declaration lists, with a non-empty title, then the arguments, separated by tabs. Its declarations:\n%s",
+		text := fmt.Sprintf("%s printed %d line(s) that are not Items:\n\n%s\n\nEach line must be the kind, the fields its declaration lists, with a non-empty title, then at least as many arguments as its actions use, separated by tabs. Its kinds:\n%s",
 			cmd.Name, len(invalid), strings.Join(shown, "\n"), decls.String())
 		return Outcome{Kind: ShowDetail, Text: text, ExitCode: 1}
 	}
 	return Outcome{Kind: ShowList, Items: items}
-}
-
-// appendConfirmTargets adds to undeclared the commands that spout/confirm-alert
-// Items would run but cmd does not declare.
-func appendConfirmTargets(undeclared []string, cmd *Command, items []Item) []string {
-	for _, it := range items {
-		if it.Command != ConfirmAlertCommand || len(it.Args) == 0 {
-			continue
-		}
-		if target := it.Args[0]; !cmd.Declares(target) && !slices.Contains(undeclared, target) {
-			undeclared = append(undeclared, target)
-		}
-	}
-	return undeclared
 }
 
 func failure(format string, args ...any) Outcome {

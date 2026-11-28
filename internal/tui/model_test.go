@@ -26,15 +26,15 @@ type harness struct {
 
 // fakeCommand is a command of the test registry: its outcome for given args.
 type fakeCommand struct {
-	start, actions bool
-	run            func(args []string) spout.Outcome
+	start bool
+	run   func(args []string) spout.Outcome
 }
 
 func newHarness(t *testing.T, cmds map[string]fakeCommand) *harness {
 	t.Helper()
 	reg := &spout.Registry{Commands: map[string]*spout.Command{}}
 	for name, c := range cmds {
-		reg.Commands[name] = &spout.Command{Name: name, Title: name, Start: c.start, Actions: c.actions}
+		reg.Commands[name] = &spout.Command{Name: name, Title: name, Start: c.start}
 	}
 	h := &harness{t: t}
 	h.m = New(reg, "/commands")
@@ -102,15 +102,17 @@ func fire[T tea.Msg](h *harness) {
 }
 
 var namedKeys = map[string]tea.KeyPressMsg{
-	"enter":  {Code: tea.KeyEnter},
-	"esc":    {Code: tea.KeyEscape},
-	"up":     {Code: tea.KeyUp},
-	"down":   {Code: tea.KeyDown},
-	"pgdown": {Code: tea.KeyPgDown},
-	"space":  {Code: tea.KeySpace, Text: " "},
-	"ctrl+c": {Code: 'c', Mod: tea.ModCtrl},
-	"ctrl+n": {Code: 'n', Mod: tea.ModCtrl},
-	"ctrl+u": {Code: 'u', Mod: tea.ModCtrl},
+	"enter":      {Code: tea.KeyEnter},
+	"esc":        {Code: tea.KeyEscape},
+	"up":         {Code: tea.KeyUp},
+	"down":       {Code: tea.KeyDown},
+	"pgdown":     {Code: tea.KeyPgDown},
+	"space":      {Code: tea.KeySpace, Text: " "},
+	"ctrl+c":     {Code: 'c', Mod: tea.ModCtrl},
+	"ctrl+k":     {Code: 'k', Mod: tea.ModCtrl},
+	"ctrl+enter": {Code: tea.KeyEnter, Mod: tea.ModCtrl},
+	"ctrl+n":     {Code: 'n', Mod: tea.ModCtrl},
+	"ctrl+u":     {Code: 'u', Mod: tea.ModCtrl},
 }
 
 func (h *harness) press(keys ...string) {
@@ -144,28 +146,30 @@ func list(items ...spout.Item) spout.Outcome {
 	return spout.Outcome{Kind: spout.ShowList, Items: items}
 }
 
-func item(command, title string, args ...string) spout.Item {
-	return spout.Item{Command: command, Title: title, Args: args}
+// item is an Item of the kind "k" with the given arguments and actions.
+func item(title string, args []string, actions ...spout.Action) spout.Item {
+	return spout.Item{Kind: "k", Title: title, Args: args, Actions: actions}
+}
+
+func act(title, command string, args ...string) spout.Action {
+	return spout.Action{Title: title, Command: command, Args: args}
 }
 
 // processes returns commands modelled on the Kill Process example: a start
-// List of processes, an ActionPanel per process, and a kill that returns.
+// List of processes whose actions quit, force quit after an Alert, or show
+// a Detail about the process.
 func processes(alive map[string]bool) map[string]fakeCommand {
 	return map[string]fakeCommand{
 		"o/procs": {start: true, run: func([]string) spout.Outcome {
 			var items []spout.Item
 			for _, p := range []string{"alpha", "beta", "gamma", "delta"} {
 				if alive[p] {
-					items = append(items, item("o/actions", p, p))
+					force := act("Force quit "+p, "o/kill", p)
+					force.Confirm = true
+					items = append(items, item(p, []string{p}, act("Quit "+p, "o/kill", p), force, act("Info", spout.DetailCommand, "about "+p)))
 				}
 			}
 			return list(items...)
-		}},
-		"o/actions": {actions: true, run: func(args []string) spout.Outcome {
-			return list(
-				item("o/kill", "Quit "+args[0], args[0]),
-				item(spout.ConfirmAlertCommand, "Force quit "+args[0], "o/kill", args[0]),
-			)
 		}},
 		"o/kill": {run: func(args []string) spout.Outcome {
 			alive[args[0]] = false
@@ -179,35 +183,39 @@ func allAlive() map[string]bool {
 }
 
 func TestPopRestoresSearchAndCursor(t *testing.T) {
-	h := newHarness(t, processes(allAlive()))
+	h := newHarness(t, map[string]fakeCommand{
+		"o/list": {start: true, run: func([]string) spout.Outcome {
+			return list(item("one", nil, act("Open", "o/sub")), item("two", nil, act("Open", "o/sub")), item("three", nil, act("Open", "o/sub")))
+		}},
+		"o/sub": {run: func([]string) spout.Outcome { return list(item("inner", nil, act("Show", spout.DetailCommand))) }},
+	})
 	h.press("enter")
-	if got := h.breadcrumb(); got != "Spout › o/procs" {
+	if got := h.breadcrumb(); got != "Spout › o/list" {
 		t.Fatalf("breadcrumb = %q", got)
 	}
-	h.typeText("a")
+	h.typeText("t")
 	h.press("down")
 	before := h.selected()
 	h.press("enter")
-	if got := h.breadcrumb(); got != "Spout › o/procs › "+before {
+	if got := h.breadcrumb(); got != "Spout › o/list › "+before {
 		t.Fatalf("breadcrumb = %q", got)
 	}
 	if h.m.input.Value() != "" {
 		t.Errorf("a pushed List starts with empty search text, got %q", h.m.input.Value())
 	}
 	h.press("esc")
-	if h.m.input.Value() != "a" || h.selected() != before {
-		t.Errorf("after pop: search %q, selected %q; want %q, %q", h.m.input.Value(), h.selected(), "a", before)
+	if h.m.input.Value() != "t" || h.selected() != before {
+		t.Errorf("after pop: search %q, selected %q; want %q, %q", h.m.input.Value(), h.selected(), "t", before)
 	}
 }
 
-func TestReturnSkipsActionsAndKeepsPosition(t *testing.T) {
+func TestReturnRerunsListAndKeepsPosition(t *testing.T) {
 	alive := allAlive()
 	h := newHarness(t, processes(alive))
 	h.press("enter")         // o/procs
-	h.press("down", "enter") // beta's ActionPanel
-	h.press("enter")         // Quit beta
+	h.press("down", "enter") // Quit beta
 	if got := h.breadcrumb(); got != "Spout › o/procs" {
-		t.Fatalf("return should skip the ActionPanel, breadcrumb = %q", got)
+		t.Fatalf("return stays on the List, breadcrumb = %q", got)
 	}
 	if alive["beta"] || h.selected() != "gamma" {
 		t.Errorf("beta is gone, so the cursor should stay at its position on gamma, got %q", h.selected())
@@ -227,7 +235,7 @@ func TestReturnFollowsItemThatMoved(t *testing.T) {
 		"o/list": {start: true, run: func([]string) spout.Outcome {
 			var items []spout.Item
 			for _, n := range names {
-				items = append(items, item("o/touch", n, n))
+				items = append(items, item(n, []string{n}, act("Touch", "o/touch", n)))
 			}
 			return list(items...)
 		}},
@@ -243,46 +251,88 @@ func TestReturnFollowsItemThatMoved(t *testing.T) {
 	}
 }
 
-func TestAlertReturnSkipsAlertAndActions(t *testing.T) {
+func TestActionPanel(t *testing.T) {
 	alive := allAlive()
 	h := newHarness(t, processes(alive))
-	h.press("enter", "enter") // alpha's ActionPanel
-	h.press("down", "enter")  // Force quit alpha
-	if h.m.top().kind != alertView || !strings.Contains(h.m.View().Content, "Force quit alpha?") {
+	h.press("enter")
+	h.typeText("a")
+	h.press("down")
+	item := h.selected()
+	h.press("ctrl+k")
+	top := h.m.top()
+	if top.overlay != panelOverlay || top.overlayItem.Title != item {
+		t.Fatalf("Ctrl-K opens the ActionPanel of %s: %#v", item, top)
+	}
+	if got := h.breadcrumb(); got != "Spout › o/procs › "+item {
+		t.Errorf("breadcrumb = %q", got)
+	}
+	h.typeText("x")
+	if h.m.input.Value() != "a" {
+		t.Error("typing does not reach the List's search while the panel is open")
+	}
+	h.press("esc")
+	if top.overlay != noOverlay || h.m.input.Value() != "a" || h.selected() != item {
+		t.Errorf("Esc closes the panel and keeps the List as it was")
+	}
+	h.press("ctrl+k", "ctrl+k")
+	if top.overlay != noOverlay {
+		t.Error("Ctrl-K closes the panel again")
+	}
+
+	h.press("ctrl+k", "down", "down", "down", "enter") // Info, the last action
+	if h.m.top().kind != detailView || h.m.top().text != "about "+item {
+		t.Fatalf("the panel runs the action under its cursor: %#v", h.m.top())
+	}
+	if got := h.breadcrumb(); got != "Spout › o/procs › "+item {
+		t.Errorf("breadcrumb = %q", got)
+	}
+	h.press("esc")
+	if h.m.top().overlay != noOverlay || h.selected() != item {
+		t.Error("coming back shows the List without the panel")
+	}
+
+	h.press("ctrl+k", "enter")
+	if alive[item] || h.m.top().overlay != noOverlay || h.m.toast != "Quit "+item {
+		t.Errorf("the primary action from the panel returns to the List: alive %v, toast %q", alive[item], h.m.toast)
+	}
+}
+
+func TestConfirm(t *testing.T) {
+	alive := allAlive()
+	h := newHarness(t, processes(alive))
+	h.press("enter", "ctrl+k", "down", "enter") // Force quit alpha from the panel
+	if h.m.top().overlay != alertOverlay || !strings.Contains(h.m.View().Content, "Force quit alpha?") {
 		t.Fatalf("want an Alert asking to force quit alpha:\n%s", h.m.View().Content)
 	}
 	h.press("esc")
-	if h.m.top().kind != listView || !alive["alpha"] {
-		t.Fatal("Esc cancels the Alert")
+	if h.m.top().overlay != noOverlay || !alive["alpha"] {
+		t.Fatal("Esc cancels the Alert and goes back to the List")
 	}
-	h.press("enter", "enter")
+	h.press("ctrl+enter")
+	if h.m.top().overlay != alertOverlay {
+		t.Fatal("Ctrl-Enter runs the second action, which asks first")
+	}
+	h.press("enter")
 	if alive["alpha"] {
-		t.Fatal("confirming runs the command")
+		t.Fatal("confirming runs the action")
 	}
-	if got := h.breadcrumb(); got != "Spout › o/procs" {
-		t.Errorf("return should skip the Alert and the ActionPanel, breadcrumb = %q", got)
+	if got := h.breadcrumb(); got != "Spout › o/procs" || h.m.top().overlay != noOverlay {
+		t.Errorf("return lands on the List, breadcrumb = %q", got)
 	}
 	if h.selected() != "beta" {
 		t.Errorf("selected = %q, want beta", h.selected())
 	}
 }
 
-func TestReturnKeepsSearchAndFindsSameItem(t *testing.T) {
+func TestCtrlEnterWithoutSecondAction(t *testing.T) {
 	h := newHarness(t, map[string]fakeCommand{
 		"o/list": {start: true, run: func([]string) spout.Outcome {
-			return list(item("o/act", "one", "1"), item("o/act", "two", "2"), item("o/act", "three", "3"))
-		}},
-		"o/act": {run: func([]string) spout.Outcome {
-			return spout.Outcome{Kind: spout.Finish, Then: spout.Return, Message: "done"}
+			return list(item("one", nil, act("Show", spout.DetailCommand, "hi")))
 		}},
 	})
-	h.press("enter")
-	h.typeText("t")
-	h.press("down")
-	want := h.selected()
-	h.press("enter")
-	if h.m.input.Value() != "t" || h.selected() != want {
-		t.Errorf("search %q, selected %q; want %q, %q", h.m.input.Value(), h.selected(), "t", want)
+	h.press("enter", "ctrl+enter")
+	if h.m.run != nil || h.breadcrumb() != "Spout › o/list" {
+		t.Errorf("Ctrl-Enter does nothing without a second action, breadcrumb = %q", h.breadcrumb())
 	}
 }
 
@@ -321,7 +371,7 @@ func TestEscDuringRerunStillShowsToast(t *testing.T) {
 		}
 		return cmds[name].run(args)
 	}
-	h.press("enter", "enter", "enter") // o/procs, alpha's ActionPanel, Quit alpha
+	h.press("enter", "enter") // o/procs, Quit alpha
 	if h.m.run == nil || h.m.run.kind != rerunRun {
 		t.Fatal("o/procs should be re-running")
 	}
@@ -338,7 +388,7 @@ func TestEscDuringRerunStillShowsToast(t *testing.T) {
 
 func TestCtrlCQuitsFromAnyView(t *testing.T) {
 	h := newHarness(t, processes(allAlive()))
-	h.press("enter", "enter")
+	h.press("enter", "ctrl+k")
 	h.press("ctrl+c")
 	if !h.quit || h.m.ExitCode() != ExitBack {
 		t.Errorf("quit %v, exit %d", h.quit, h.m.ExitCode())
@@ -356,7 +406,7 @@ func TestEscOnRootQuits(t *testing.T) {
 func TestHideFinalQuitsWithMessage(t *testing.T) {
 	h := newHarness(t, map[string]fakeCommand{
 		"o/list": {start: true, run: func([]string) spout.Outcome {
-			return list(item("o/done", "Done"))
+			return list(item("Done", nil, act("Finish", "o/done")))
 		}},
 		"o/done": {run: func([]string) spout.Outcome {
 			return spout.Outcome{Kind: spout.Finish, Then: spout.Hide, Message: "All done"}
@@ -372,7 +422,7 @@ func TestDetail(t *testing.T) {
 	long := strings.Repeat("line\n", 30)
 	h := newHarness(t, map[string]fakeCommand{
 		"o/list": {start: true, run: func([]string) spout.Outcome {
-			return list(item(spout.DetailCommand, "Show", long), item("o/fail", "Fail"))
+			return list(item("Show", nil, act("Show", spout.DetailCommand, long)), item("Fail", nil, act("Fail", "o/fail")))
 		}},
 		"o/fail": {run: func([]string) spout.Outcome {
 			return spout.Outcome{Kind: spout.ShowDetail, Text: "broken", ExitCode: 1}

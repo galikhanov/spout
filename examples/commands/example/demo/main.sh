@@ -1,9 +1,12 @@
 #!/bin/sh
 # @spout.start
 # @spout.title Demo
-# @spout.item spout/detail title
-# @spout.item spout/copy-to-clipboard title
-# @spout.item example/demo-colors title subtitle
-printf 'spout/detail\tShow a message\tHello from Spout!\\nThis is the second line.\n'
-printf 'spout/copy-to-clipboard\tCopy "hello" to the clipboard\thello\n'
-printf 'example/demo-colors\tPick a color\tred, green or blue\n'
+# @spout.item message title
+# @spout.item text title
+# @spout.item colors title subtitle
+# @spout.action message "Show" spout/detail {1}
+# @spout.action text "Copy" spout/copy-to-clipboard {1}
+# @spout.action colors "Pick a color" example/demo-colors
+printf 'message\tShow a message\tHello from Spout!\\nThis is the second line.\n'
+printf 'text\tCopy "hello" to the clipboard\thello\n'
+printf 'colors\tPick a color\tred, green or blue\n'

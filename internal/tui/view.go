@@ -32,20 +32,17 @@ func (m *Model) View() tea.View {
 	var lines []string
 	var cursor *tea.Cursor
 
-	list := t
-	if t.kind == alertView {
-		list = m.below()
-	}
-	switch {
-	case list != nil && list.kind == listView:
-		search, x := m.searchBar(th, list, t.kind == alertView)
+	covered := t.overlay != noOverlay
+	switch t.kind {
+	case listView:
+		search, x := m.searchBar(th, t, covered)
 		lines = append(lines, search, m.rule(th))
-		lines = append(lines, m.listLines(th, list, t.kind == alertView)...)
-		if t.kind == listView && m.run == nil {
+		lines = append(lines, m.listLines(th, t, covered)...)
+		if !covered && m.run == nil {
 			cursor = tea.NewCursor(x, 0)
 			cursor.Shape = tea.CursorBar
 		}
-	case t.kind == detailView:
+	case detailView:
 		lines = append(lines, "")
 		lines = append(lines, m.detailView(th, t)...)
 	}
@@ -53,21 +50,22 @@ func (m *Model) View() tea.View {
 	lines = append(lines, m.rule(th), m.bottomBar(th, t))
 
 	out := strings.Join(lines, "\n")
-	if t.kind == alertView {
-		out = overlay(out, m.width, m.height, m.alertDialog(th, t))
+	switch t.overlay {
+	case alertOverlay:
+		box := m.alertDialog(th, t)
+		out = overlay(out, m.height, box, (m.width-width(box))/2, (m.height-lipgloss.Height(box))/2)
+	case panelOverlay:
+		box := m.actionPanel(th, t)
+		x := m.width - width(box) - m.margin()
+		if m.width < narrowPanel {
+			x = (m.width - width(box)) / 2
+		}
+		out = overlay(out, m.height, box, x, m.height-2-lipgloss.Height(box))
 	}
 	v := tea.NewView(out)
 	v.AltScreen = true
 	v.Cursor = cursor
 	return v
-}
-
-// below is the view under the top one, which an Alert is drawn over.
-func (m *Model) below() *step {
-	if len(m.stack) < 2 {
-		return nil
-	}
-	return m.stack[len(m.stack)-2]
 }
 
 func (m *Model) margin() int {
@@ -97,6 +95,9 @@ func (m *Model) crumbs() []string {
 	out := make([]string, len(m.stack))
 	for i, s := range m.stack {
 		out[i] = m.clean(s.title)
+	}
+	if t := m.top(); t.overlay != noOverlay {
+		out = append(out, m.clean(t.overlayItem.Title))
 	}
 	return out
 }
@@ -174,7 +175,7 @@ func (m *Model) listRows() int {
 }
 
 // listLines draws the warnings and the visible Items of List t. A List under
-// an Alert is dimmed and shows no selection.
+// an ActionPanel or Alert is dimmed and shows no selection.
 func (m *Model) listLines(th theme, t *step, dimmed bool) []string {
 	mx := m.margin()
 	pad := strings.Repeat(" ", mx)
@@ -298,7 +299,7 @@ func (m *Model) detailView(th theme, t *step) []string {
 // alertDialog is the Alert: its question and the two keys, drawn on a raised
 // block, or in a border where the terminal cannot tint a background.
 func (m *Model) alertDialog(th theme, t *step) string {
-	q := m.clean(question(t.title))
+	q := m.clean(question(t.confirm.Title))
 	raised := lipgloss.NewStyle()
 	if th.tint {
 		raised = raised.Background(th.selBg)
@@ -326,12 +327,60 @@ func (m *Model) alertDialog(th theme, t *step) string {
 	return strings.Join(body, "\n")
 }
 
-// overlay draws box over the middle of base.
-func overlay(base string, w, h int, box string) string {
+// narrowPanel is the width below which the ActionPanel is centred and may
+// take the whole width, rather than sitting at the bottom right.
+const narrowPanel = 60
+
+// actionPanel is the ActionPanel of List t: the titles of its Item's
+// actions, with the keys that run the first two straight from the List.
+func (m *Model) actionPanel(th theme, t *step) string {
+	actions := t.overlayItem.Actions
+	keys := []string{"↵", "ctrl-↵"}
+	inner := 24
+	for i, a := range actions {
+		w := width(m.clean(a.Title)) + 2
+		if i < len(keys) {
+			w += width(keys[i]) + 3
+		}
+		inner = max(inner, w)
+	}
+	limit := m.width/2 - 2
+	if m.width < narrowPanel {
+		limit = m.width - 2*m.margin() - 2
+	}
+	inner = max(1, min(inner, limit))
+
+	end := min(len(actions), t.panelOffset+maxPanelRows)
+	var rows []string
+	for i := t.panelOffset; i < end; i++ {
+		pad, title, key := lipgloss.NewStyle(), lipgloss.NewStyle(), fg(th.muted)
+		lead := " "
+		if i == t.panelCursor {
+			if th.tint {
+				pad = pad.Background(th.selBg)
+				title, key = pad.Bold(true), pad.Foreground(th.muted)
+				lead = pad.Render(" ")
+			} else {
+				title = title.Bold(true)
+				lead = fg(th.accent).Render("▌")
+			}
+		}
+		hint := ""
+		if i < len(keys) {
+			hint = key.Render(keys[i])
+		}
+		row := spread(title.Render(m.clean(actions[i].Title)), hint, inner-2, pad)
+		rows = append(rows, lead+row+pad.Render(" "))
+	}
+	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(th.muted).
+		Render(strings.Join(rows, "\n"))
+}
+
+// overlay draws box over base with its top left corner at column x, row y.
+func overlay(base string, h int, box string, x, y int) string {
 	lines := fillLines(strings.Split(base, "\n"), h)
 	boxLines := strings.Split(box, "\n")
-	x := max(0, (w-width(box))/2)
-	y := max(0, (h-len(boxLines))/2)
+	x, y = max(0, x), max(0, y)
 	for i, l := range boxLines {
 		r := y + i
 		if r >= len(lines) {
@@ -404,9 +453,9 @@ func (m *Model) crumbSegments(th theme, t *step) []string {
 		return segs
 	}
 	spin := fg(th.accent).Render(spinnerFrames[m.frame%len(spinnerFrames)]) + " "
-	// A re-run after `return`, or a run an Alert confirmed, loads the view
-	// already on screen rather than a new step.
-	if m.run.kind == pushRun && t.kind != alertView {
+	// A re-run after `return` loads the view already on screen rather than
+	// a new step.
+	if m.run.kind == pushRun {
 		return append(segs, spin+fg(th.muted).Render(m.clean(m.run.picked.Title)))
 	}
 	segs[last] = spin + segs[last]
@@ -438,14 +487,17 @@ func (m *Model) hints(t *step) [][2]string {
 	if len(m.stack) == 1 {
 		back[1] = "quit"
 	}
-	switch t.kind {
-	case detailView:
+	switch {
+	case t.kind == detailView:
 		return [][2]string{{"↑↓", "scroll"}, {"↵", "close"}, back}
-	case alertView:
+	case t.overlay == alertOverlay:
 		return [][2]string{{"↵", "confirm"}, {"esc", "cancel"}}
+	case t.overlay == panelOverlay:
+		return [][2]string{{"↵", "run"}, {"esc", "close"}}
 	}
-	if len(t.matches) == 0 {
+	it, ok := current(t)
+	if !ok || len(it.Actions) == 0 {
 		return [][2]string{back}
 	}
-	return [][2]string{{"↵", "open"}, back}
+	return [][2]string{{"↵", m.clean(it.Actions[0].Title)}, {"ctrl-k", "actions"}, back}
 }

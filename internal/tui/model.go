@@ -1,5 +1,6 @@
 // Package tui is Spout's full-screen UI: one Bubble Tea program that shows
-// every List, Detail and Alert of a chain and runs the commands in between.
+// every List, ActionPanel, Alert and Detail of a chain and runs the commands
+// in between.
 package tui
 
 import (
@@ -23,6 +24,9 @@ const (
 
 	// ExitBack is the exit status when the user leaves with Esc or Ctrl-C.
 	ExitBack = 130
+
+	// maxPanelRows is how many actions the ActionPanel shows before it scrolls.
+	maxPanelRows = 8
 )
 
 type viewKind int
@@ -30,7 +34,15 @@ type viewKind int
 const (
 	listView viewKind = iota
 	detailView
-	alertView
+)
+
+// overlayKind is what a List shows over itself, about one of its Items.
+type overlayKind int
+
+const (
+	noOverlay overlayKind = iota
+	panelOverlay
+	alertOverlay
 )
 
 // step is one view on the navigation stack, with the state it is restored to
@@ -41,8 +53,6 @@ type step struct {
 	// `return` final command. An empty command means the root List.
 	command string
 	args    []string
-	// actions marks an ActionPanel or Alert, which `return` skips.
-	actions bool
 	kind    viewKind
 
 	items     []spout.Item
@@ -55,18 +65,25 @@ type step struct {
 	// when the List re-runs.
 	picked *spout.Item
 
+	// overlay is the ActionPanel or Alert open over this List, about
+	// overlayItem. The panel has its own cursor; the Alert asks to run confirm.
+	overlay     overlayKind
+	overlayItem spout.Item
+	panelCursor int
+	panelOffset int
+	confirm     spout.Action
+
 	text     string
 	exitCode int
 	scroll   int
-
-	confirm spout.Item
 }
 
 // runKind says what happens when a run finishes.
 type runKind int
 
 const (
-	// pushRun runs a picked Item and pushes its result.
+	// pushRun runs an action of a picked Item and pushes its result, unless
+	// the action finishes the chain.
 	pushRun runKind = iota
 	// rerunRun runs the top List's command again after a `return` final
 	// command and shows that command's message as a Toast.
@@ -77,8 +94,10 @@ type running struct {
 	id      int
 	kind    runKind
 	name    string
+	args    []string
 	cancel  context.CancelFunc
 	spinner bool
+	// picked is the Item whose action runs; its title names the new step.
 	picked  spout.Item
 	message string
 }
@@ -170,7 +189,8 @@ func rootStep(reg *spout.Registry, dir string) *step {
 	}
 	items := make([]spout.Item, len(starts))
 	for i, c := range starts {
-		items[i] = spout.Item{Command: c.Name, Title: c.Title}
+		items[i] = spout.Item{Kind: c.Name, Title: c.Title,
+			Actions: []spout.Action{{Title: "Open", Command: c.Name}}}
 	}
 	s := &step{title: "Spout", kind: listView, items: items}
 	s.matches = filter(items, "")
@@ -179,15 +199,12 @@ func rootStep(reg *spout.Registry, dir string) *step {
 
 // newStep turns the outcome of running command into a view titled title.
 func (m *Model) newStep(title, command string, args []string, out spout.Outcome) *step {
-	s := &step{title: title, command: command, args: args, actions: m.reg.IsActions(command)}
+	s := &step{title: title, command: command, args: args}
 	switch out.Kind {
 	case spout.ShowList:
 		s.kind = listView
 		s.items = out.Items
 		s.matches = filter(s.items, "")
-	case spout.ShowAlert:
-		s.kind = alertView
-		s.confirm = out.Confirm
 	default:
 		s.kind = detailView
 		s.text = out.Text
@@ -283,14 +300,24 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		return nil
 	}
-	switch m.top().kind {
-	case listView:
-		return m.listKey(msg)
-	case detailView:
+	t := m.top()
+	switch {
+	case t.kind == detailView:
 		return m.detailKey(k)
-	default:
+	case t.overlay == panelOverlay:
+		return m.panelKey(k)
+	case t.overlay == alertOverlay:
 		return m.alertKey(k)
 	}
+	return m.listKey(msg)
+}
+
+// current is the Item under the cursor of List t.
+func current(t *step) (spout.Item, bool) {
+	if len(t.matches) == 0 {
+		return spout.Item{}, false
+	}
+	return t.items[t.matches[t.cursor].index], true
 }
 
 func (m *Model) listKey(msg tea.KeyPressMsg) tea.Cmd {
@@ -298,14 +325,25 @@ func (m *Model) listKey(msg tea.KeyPressMsg) tea.Cmd {
 	switch msg.String() {
 	case "esc":
 		return m.pop()
-	case "enter":
-		if len(t.matches) == 0 {
+	case "enter", "ctrl+enter":
+		it, ok := current(t)
+		n := 0
+		if msg.String() == "ctrl+enter" {
+			n = 1
+		}
+		if !ok || n >= len(it.Actions) {
 			return nil
 		}
-		picked := t.items[t.matches[t.cursor].index]
-		t.picked = &picked
-		return m.start(&running{kind: pushRun, name: picked.Command, picked: picked}, picked.Command, picked.Args)
-	case "up", "ctrl+p", "ctrl+k":
+		return m.runAction(it, it.Actions[n])
+	case "ctrl+k":
+		it, ok := current(t)
+		if !ok || len(it.Actions) == 0 {
+			return nil
+		}
+		m.leave()
+		t.overlay, t.overlayItem = panelOverlay, it
+		t.panelCursor, t.panelOffset = 0, 0
+	case "up", "ctrl+p":
 		m.moveCursor(-1)
 	case "down", "ctrl+n", "ctrl+j":
 		m.moveCursor(1)
@@ -348,17 +386,48 @@ func (m *Model) detailKey(k string) tea.Cmd {
 	return nil
 }
 
+func (m *Model) panelKey(k string) tea.Cmd {
+	t := m.top()
+	actions := t.overlayItem.Actions
+	switch k {
+	case "esc", "ctrl+k":
+		t.overlay = noOverlay
+	case "enter", "ctrl+enter":
+		return m.runAction(t.overlayItem, actions[t.panelCursor])
+	case "up", "ctrl+p":
+		t.panelCursor = max(t.panelCursor-1, 0)
+	case "down", "ctrl+n":
+		t.panelCursor = min(t.panelCursor+1, len(actions)-1)
+	}
+	rows := min(len(actions), maxPanelRows)
+	t.panelOffset = min(t.panelOffset, t.panelCursor)
+	t.panelOffset = max(t.panelOffset, t.panelCursor-rows+1)
+	return nil
+}
+
 func (m *Model) alertKey(k string) tea.Cmd {
 	t := m.top()
 	switch k {
 	case "esc":
-		return m.pop()
+		t.overlay = noOverlay
 	case "enter":
-		c := t.confirm
-		c.Title = t.title
-		return m.start(&running{kind: pushRun, name: c.Command, picked: c}, c.Command, c.Args)
+		return m.runAction(t.overlayItem, t.confirm)
 	}
 	return nil
+}
+
+// runAction runs action a of Item it, picked from the top List. An action
+// marked to confirm first opens an Alert, unless the Alert is what asks.
+func (m *Model) runAction(it spout.Item, a spout.Action) tea.Cmd {
+	t := m.top()
+	if a.Confirm && t.overlay != alertOverlay {
+		m.leave()
+		t.overlay, t.overlayItem, t.confirm = alertOverlay, it, a
+		return nil
+	}
+	t.overlay = noOverlay
+	t.picked = &it
+	return m.start(&running{kind: pushRun, name: a.Command, picked: it}, a.Command, a.Args)
 }
 
 func (m *Model) pop() tea.Cmd {
@@ -373,7 +442,7 @@ func (m *Model) pop() tea.Cmd {
 
 func (m *Model) start(r *running, name string, args []string) tea.Cmd {
 	m.nextRunID++
-	r.id = m.nextRunID
+	r.id, r.args = m.nextRunID, args
 	ctx, cancel := context.WithCancel(context.Background())
 	r.cancel = cancel
 	m.run = r
@@ -403,7 +472,7 @@ func (m *Model) finish(r *running, out spout.Outcome) tea.Cmd {
 	}
 	if out.Kind != spout.Finish {
 		m.leave()
-		m.stack = append(m.stack, m.newStep(r.picked.Title, r.picked.Command, r.picked.Args, out))
+		m.stack = append(m.stack, m.newStep(r.picked.Title, r.name, r.args, out))
 		m.enter()
 		return nil
 	}
@@ -412,13 +481,7 @@ func (m *Model) finish(r *running, out spout.Outcome) tea.Cmd {
 		m.exitCode = 0
 		return tea.Quit
 	}
-	// The Item was picked from the top view; land on the nearest List at or
-	// below it that is not an ActionPanel or Alert.
-	target := len(m.stack) - 1
-	for target > 0 && m.stack[target].actions {
-		target--
-	}
-	m.stack = m.stack[:target+1]
+	// The action ran from the top List, which stays and runs again.
 	m.enter()
 	t := m.top()
 	if t.command == "" {

@@ -5,26 +5,56 @@ import (
 	"testing"
 )
 
+// action parses one @spout.action title and arguments, failing the test on error.
+func action(t *testing.T, title, command string, args ...string) ActionSpec {
+	t.Helper()
+	a := ActionSpec{Command: command}
+	var err error
+	if a.Title, err = parseTemplate(title); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range args {
+		tm, err := parseTemplate(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.Args = append(a.Args, tm)
+	}
+	return a
+}
+
 func TestParseLine(t *testing.T) {
 	specs := []ItemSpec{
-		{Command: "spout/open", Fields: []string{"title"}},
-		{Command: "o/proc", Fields: []string{"title", "subtitle", "keywords", "accessories"}},
-		{Command: "spout/detail", Fields: []string{"title"}},
+		{Kind: "app", Fields: []string{"title"}, Actions: []ActionSpec{action(t, "Open", "spout/open", "{1}")}},
+		{Kind: "proc", Fields: []string{"title", "subtitle", "keywords", "accessories"}, Actions: []ActionSpec{
+			action(t, "Quit {title}", "o/kill", "{1}", "TERM"),
+			action(t, "Copy {subtitle}", "spout/copy-to-clipboard", "{@}"),
+		}},
+		{Kind: "note", Fields: []string{"title"}, Actions: []ActionSpec{action(t, "Show", "spout/detail", "{title}")}},
 	}
+	open := Action{Title: "Open", Command: "spout/open", Args: []string{"/Applications/Safari.app"}}
 	tests := []struct {
 		line       string
 		want       Item
 		undeclared string
 		ok         bool
 	}{
-		{"spout/open\tSafari\t/Applications/Safari.app", Item{Command: "spout/open", Title: "Safari", Args: []string{"/Applications/Safari.app"}}, "", true},
-		{"o/proc\tsleep\tpid 1\t1\t0% CPU\t1\tsleep", Item{Command: "o/proc", Title: "sleep", Subtitle: "pid 1", Keywords: "1", Accessories: "0% CPU", Args: []string{"1", "sleep"}}, "", true},
-		{"o/proc\tsleep\t\t\t", Item{Command: "o/proc", Title: "sleep"}, "", true},
-		{"spout/detail\tmsg\tline one\\nline two\\ttab\\\\n", Item{Command: "spout/detail", Title: "msg", Args: []string{"line one\nline two\ttab\\n"}}, "", true},
-		{"spout/open\t\x1b[2mdim\x1b[0m two\\nlines", Item{Command: "spout/open", Title: "dim two lines"}, "", true},
-		{"o/proc\tsleep\tpid 1", Item{}, "", false},
-		{"spout/open\t\t/x", Item{}, "", false},
-		{"o/other\tx", Item{}, "o/other", false},
+		{"app\tSafari\t/Applications/Safari.app", Item{Kind: "app", Title: "Safari", Args: []string{"/Applications/Safari.app"},
+			Actions: []Action{open}}, "", true},
+		{"proc\tsleep\tpid 1\t1\t0% CPU\t1\tsleep", Item{Kind: "proc", Title: "sleep", Subtitle: "pid 1", Keywords: "1", Accessories: "0% CPU",
+			Args: []string{"1", "sleep"}, Actions: []Action{
+				{Title: "Quit sleep", Command: "o/kill", Args: []string{"1", "TERM"}},
+				{Title: "Copy pid 1", Command: "spout/copy-to-clipboard", Args: []string{"1", "sleep"}},
+			}}, "", true},
+		{"note\tmsg\tline one\\nline two\\ttab\\\\n", Item{Kind: "note", Title: "msg", Args: []string{"line one\nline two\ttab\\n"},
+			Actions: []Action{{Title: "Show", Command: "spout/detail", Args: []string{"msg"}}}}, "", true},
+		{"note\t\x1b[2mdim\x1b[0m two\\nlines", Item{Kind: "note", Title: "dim two lines",
+			Actions: []Action{{Title: "Show", Command: "spout/detail", Args: []string{"dim two lines"}}}}, "", true},
+		{"proc\tsleep\t\t\t", Item{}, "", false}, // every field, but no argument for Quit's {1}
+		{"proc\tsleep\tpid 1\t1\t0%", Item{}, "", false},
+		{"app\tSafari", Item{}, "", false},
+		{"app\t\t/x", Item{}, "", false},
+		{"other\tx", Item{}, "other", false},
 		{"no tabs here", Item{}, "", false},
 		{"\ttitle\targ", Item{}, "", false},
 	}
@@ -37,25 +67,25 @@ func TestParseLine(t *testing.T) {
 }
 
 func TestParseOutput(t *testing.T) {
-	specs := []ItemSpec{{Command: "a/a", Fields: []string{"title"}}}
-	items, invalid, undeclared := parseOutput("a/a\tA\r\n\n  \na/a\tB\tx\nb/b\tB\nb/b\tC\nSwitched to branch main\n", specs)
-	if len(items) != 2 || items[0].Command != "a/a" || items[1].Args[0] != "x" {
+	specs := []ItemSpec{{Kind: "a", Fields: []string{"title"}, Actions: []ActionSpec{action(t, "Show", "spout/detail")}}}
+	items, invalid, undeclared := parseOutput("a\tA\r\n\n  \na\tB\tx\nb\tB\nb\tC\nSwitched to branch main\n", specs)
+	if len(items) != 2 || items[0].Kind != "a" || items[1].Args[0] != "x" {
 		t.Errorf("items = %#v", items)
 	}
 	if !reflect.DeepEqual(invalid, []string{"Switched to branch main"}) {
 		t.Errorf("invalid = %#v", invalid)
 	}
-	if !reflect.DeepEqual(undeclared, []string{"b/b"}) {
+	if !reflect.DeepEqual(undeclared, []string{"b"}) {
 		t.Errorf("undeclared = %#v", undeclared)
 	}
 }
 
 func TestSameAs(t *testing.T) {
-	a := Item{Command: "o/kill", Title: "Quit", Args: []string{"1", "TERM"}}
-	if !a.SameAs(Item{Command: "o/kill", Title: "Other title", Args: []string{"1", "TERM"}}) {
+	a := Item{Kind: "proc", Title: "Quit", Args: []string{"1", "TERM"}}
+	if !a.SameAs(Item{Kind: "proc", Title: "Other title", Args: []string{"1", "TERM"}}) {
 		t.Error("titles should not matter")
 	}
-	if a.SameAs(Item{Command: "o/kill", Args: []string{"2", "TERM"}}) || a.SameAs(Item{Command: "o/other", Args: a.Args}) {
-		t.Error("command and args should matter")
+	if a.SameAs(Item{Kind: "proc", Args: []string{"2", "TERM"}}) || a.SameAs(Item{Kind: "other", Args: a.Args}) {
+		t.Error("kind and args should matter")
 	}
 }

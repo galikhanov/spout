@@ -20,14 +20,26 @@ func writeScript(t *testing.T, dir, rel, body string) {
 
 func TestDiscover(t *testing.T) {
 	dir := t.TempDir()
-	writeScript(t, dir, "jane/apps/main.sh", "# @spout.start\n# @spout.title Applications\n# @spout.item spout/open title subtitle\n")
-	writeScript(t, dir, "jane/gh-repo/main.py", "# @spout.start\n# @spout.item jane/gh-pr title\n")
-	writeScript(t, dir, "jane/gh-pr/main", "// @spout.actions\n// @spout.item jane/gone title\n// @spout.item spout/copy-to-clipboard title\n"+
-		"// @spout.item spout/copy-to-clipboard title keywords\n// @spout.item spout/open subtitle\n// @spout.item spout/detail title colour\n"+
-		"// @spout.item nope title\n// @spout.items spout/open\n")
+	writeScript(t, dir, "jane/apps/main.sh", "# @spout.start\n# @spout.title Applications\n"+
+		"# @spout.action app \"Open {title}\" spout/open {1}\n# @spout.item app title subtitle\n")
+	writeScript(t, dir, "jane/gh-repo/main.py", "# @spout.start\n# @spout.item repo title\n# @spout.action repo PRs jane/gh-pr {@}\n")
+	writeScript(t, dir, "jane/gh-pr/main", "// @spout.item pr title\n// @spout.item pr title keywords\n"+
+		"// @spout.item draft subtitle\n// @spout.item odd title colour\n// @spout.item Bad title\n// @spout.item lonely title\n"+
+		"// @spout.action pr --confirm 'Close #{1}' jane/gh-close {1} \"by {title}\"\n"+
+		"// @spout.action pr Gone jane/gone\n"+
+		"// @spout.action pr Again jane/gone\n"+
+		"// @spout.action ghost Show spout/detail\n"+
+		"// @spout.action pr --loud Show spout/detail\n"+
+		"// @spout.action pr Show\n"+
+		"// @spout.action pr {@} spout/detail\n"+
+		"// @spout.action pr Show spout/detail {colour}\n"+
+		"// @spout.action pr Show spout/detail {subtitle}\n"+
+		"// @spout.action pr \"Show spout/detail\n"+
+		"// @spout.action pr Show gh-pr\n"+
+		"// @spout.actions\n")
+	writeScript(t, dir, "jane/gh-close/main.sh", "# @spout.final return\n")
 	writeScript(t, dir, "jane/silent/main.sh", "")
-	writeScript(t, dir, "jane/loud/main.sh", "# @spout.final\n# @spout.item spout/open title\n")
-	writeScript(t, dir, "jane/kill/main.sh", "# @spout.final return\n")
+	writeScript(t, dir, "jane/loud/main.sh", "# @spout.final\n# @spout.item x title\n# @spout.action x Show spout/detail\n")
 	writeScript(t, dir, "jane/odd/main.sh", "# @spout.final sideways\n")
 	writeScript(t, dir, "jane/two/main.sh", "")
 	writeScript(t, dir, "jane/two/main.py", "")
@@ -53,18 +65,22 @@ func TestDiscover(t *testing.T) {
 	}
 
 	apps := reg.Commands["jane/apps"]
-	if apps == nil || !apps.Start || apps.Title != "Applications" || filepath.Base(apps.Path) != "main.sh" || !apps.Declares("spout/open") ||
-		apps.Items[0].String() != "spout/open title subtitle" {
+	if apps == nil || !apps.Start || apps.Title != "Applications" || filepath.Base(apps.Path) != "main.sh" ||
+		len(apps.Items) != 1 || apps.Items[0].String() != "app title subtitle" || len(apps.Items[0].Actions) != 1 {
 		t.Errorf("jane/apps = %#v", apps)
 	}
-	if c := reg.Commands["jane/gh-pr"]; c == nil || !c.Actions || len(c.Items) != 2 || c.Items[1].String() != "spout/copy-to-clipboard title" {
-		t.Errorf("jane/gh-pr = %#v", c)
+	pr := reg.Commands["jane/gh-pr"]
+	if pr == nil || len(pr.Items) != 1 || pr.Kind("pr") == nil || len(pr.Kind("pr").Actions) != 3 {
+		t.Fatalf("jane/gh-pr = %#v", pr)
+	}
+	if a := pr.Kind("pr").Actions[0]; !a.Confirm || a.Command != "jane/gh-close" || len(a.Args) != 2 {
+		t.Errorf("jane/gh-pr's first action = %#v", a)
 	}
 	if c := reg.Commands["jane/loud"]; c == nil || len(c.Items) != 0 {
 		t.Errorf("jane/loud = %#v", c)
 	}
-	if c := reg.Commands["jane/kill"]; c == nil || !c.Final || c.Then != Return {
-		t.Errorf("jane/kill = %#v", c)
+	if c := reg.Commands["jane/gh-close"]; c == nil || !c.Final || c.Then != Return {
+		t.Errorf("jane/gh-close = %#v", c)
 	}
 	if c := reg.Commands["jane/odd"]; c == nil || !c.Final || c.Then != Hide {
 		t.Errorf("jane/odd = %#v", c)
@@ -78,17 +94,29 @@ func TestDiscover(t *testing.T) {
 		"unknown @spout.final value", "several main files", "jane/empty/: no main file",
 		"invalid command name", "reserved", "loose.sh: commands live in", "not executable",
 		"jane/gh-pr refers to jane/gone",
-		"@spout.item spout/copy-to-clipboard is declared twice",
-		"@spout.item spout/open must list the title field",
+		"@spout.item pr is declared twice",
+		"@spout.item draft must list the title field",
 		`unknown field "colour"`,
-		`@spout.item "nope title" must start with a command name`,
-		"unknown header @spout.items",
+		`@spout.item "Bad title" must start with a kind name`,
+		"@spout.item lonely has no @spout.action",
+		"no @spout.item ghost",
+		"unknown flag --loud",
+		"needs a title and a command",
+		"{@} cannot be used in the title",
+		"unknown placeholder {colour}",
+		"uses {subtitle}, which @spout.item pr does not declare",
+		"unclosed quote",
+		`"gh-pr" is not a command name`,
+		"unknown header @spout.actions",
 		"jane/silent: declares no @spout.item",
 		"jane/loud: a final command prints no Items",
 	} {
 		if !strings.Contains(warnings, want) {
 			t.Errorf("warnings missing %q:\n%s", want, warnings)
 		}
+	}
+	if n := strings.Count(warnings, "refers to jane/gone"); n != 1 {
+		t.Errorf("a missing command is reported once per producer, got %d:\n%s", n, warnings)
 	}
 	if strings.Contains(warnings, "README") || strings.Contains(warnings, "data") {
 		t.Errorf("files outside command folders should be ignored:\n%s", warnings)
@@ -118,11 +146,15 @@ func TestValidName(t *testing.T) {
 	}
 }
 
-func TestHeadersOnlyInFirstLines(t *testing.T) {
+func TestHeaderBlock(t *testing.T) {
 	dir := t.TempDir()
-	writeScript(t, dir, "o/late/main.sh", strings.Repeat("echo\n", 25)+"# @spout.start\n")
+	writeScript(t, dir, "o/long/main.sh", strings.Repeat("# a comment\n\n", 30)+"// @spout.start\n-- @spout.title Long\n")
+	writeScript(t, dir, "o/late/main.sh", "# @spout.final\necho hi\n# @spout.start\n")
 	reg, _ := Discover(dir)
+	if c := reg.Commands["o/long"]; !c.Start || c.Title != "Long" {
+		t.Errorf("headers after many comment lines are read: %#v", c)
+	}
 	if reg.Commands["o/late"].Start {
-		t.Error("header after line 20 should be ignored")
+		t.Error("a header after the first line of code should be ignored")
 	}
 }

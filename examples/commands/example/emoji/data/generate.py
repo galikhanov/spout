@@ -71,7 +71,7 @@ for start, end in RANGES:
             words.append(name)
         annotated += bool(cldr)
         emoji = char + (VARIATION_SELECTOR_16 if cp in emoji_style else "")
-        lines.append(f"spout/copy-to-clipboard\t{emoji}  {title}\t{' '.join(words)}\t{emoji}\n")
+        lines.append(f"emoji\t{emoji}  {title}\t{' '.join(words)}\t{emoji}\n")
 
 out = pathlib.Path(__file__).with_name("emoji.tsv")
 out.write_text("".join(lines), encoding="utf-8")

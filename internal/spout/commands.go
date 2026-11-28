@@ -24,10 +24,8 @@ type Command struct {
 	// Then says where Spout goes after this command finishes. Only meaningful
 	// when Final is set.
 	Then FinalMode
-	// Actions marks a List about a single Item, an ActionPanel. Going back
-	// after an action skips it, because its Item has probably changed.
-	Actions bool
-	// Items are the @spout.item declarations: the kinds of Item this command prints.
+	// Items are the kinds of Item this command prints, from its @spout.item
+	// and @spout.action declarations.
 	Items []ItemSpec
 }
 
@@ -37,14 +35,17 @@ type FinalMode string
 const (
 	// Hide closes Spout: the CLI exits, the macOS app hides its window.
 	Hide FinalMode = "hide"
-	// Return goes back to the list the item was picked from, skipping menus,
-	// and runs it again.
+	// Return stays on the List the action was run from and runs it again.
 	Return FinalMode = "return"
 )
 
-// Declares reports whether the command has an @spout.item declaration for name.
-func (c *Command) Declares(name string) bool {
-	return slices.ContainsFunc(c.Items, func(s ItemSpec) bool { return s.Command == name })
+// Kind returns the command's declaration of the named kind, or nil.
+func (c *Command) Kind(name string) *ItemSpec {
+	i := slices.IndexFunc(c.Items, func(s ItemSpec) bool { return s.Kind == name })
+	if i < 0 {
+		return nil
+	}
+	return &c.Items[i]
 }
 
 // Registry holds every usable command, plus warnings about files that were skipped.
@@ -190,6 +191,7 @@ func (r *Registry) add(name, dir string) {
 		return
 	}
 	cmd := &Command{Name: name, Path: path, Title: name, Then: Hide}
+	var actions []string
 	for _, h := range headers {
 		switch h.key {
 		case "start":
@@ -198,8 +200,6 @@ func (r *Registry) add(name, dir string) {
 			if h.value != "" {
 				cmd.Title = h.value
 			}
-		case "actions":
-			cmd.Actions = true
 		case "final":
 			cmd.Final = true
 			switch mode := FinalMode(h.value); mode {
@@ -211,16 +211,32 @@ func (r *Registry) add(name, dir string) {
 			}
 		case "item":
 			if spec, ok := r.parseItemSpec(name, h.value); ok {
-				if cmd.Declares(spec.Command) {
-					r.warn("%s: @spout.item %s is declared twice, the first one is used", name, spec.Command)
+				if cmd.Kind(spec.Kind) != nil {
+					r.warn("%s: @spout.item %s is declared twice, the first one is used", name, spec.Kind)
 					continue
 				}
 				cmd.Items = append(cmd.Items, spec)
 			}
+		case "action":
+			// Actions may come before the kind they belong to, so they are
+			// read once every kind is known.
+			actions = append(actions, h.value)
 		default:
 			r.warn("%s: unknown header @spout.%s", name, h.key)
 		}
 	}
+	for _, v := range actions {
+		r.parseAction(cmd, v)
+	}
+	kinds := cmd.Items[:0]
+	for _, s := range cmd.Items {
+		if len(s.Actions) == 0 {
+			r.warn("%s: @spout.item %s has no @spout.action, ignored", name, s.Kind)
+			continue
+		}
+		kinds = append(kinds, s)
+	}
+	cmd.Items = kinds
 	switch {
 	case cmd.Final && len(cmd.Items) > 0:
 		r.warn("%s: a final command prints no Items, its @spout.item headers are ignored", name)
@@ -231,53 +247,113 @@ func (r *Registry) add(name, dir string) {
 	r.Commands[name] = cmd
 }
 
-// parseItemSpec reads the value of an @spout.item header, `<command> <field>…`.
+// parseItemSpec reads the value of an @spout.item header, `<kind> <field>…`.
 // A malformed declaration is reported as a warning and ignored.
 func (r *Registry) parseItemSpec(name, value string) (ItemSpec, bool) {
 	words := strings.Fields(value)
-	if len(words) == 0 || !ValidName(words[0]) {
-		r.warn("%s: @spout.item %q must start with a command name, ignored", name, value)
+	if len(words) == 0 || !nameSegment.MatchString(words[0]) {
+		r.warn("%s: @spout.item %q must start with a kind name (use a-z, 0-9 and -), ignored", name, value)
 		return ItemSpec{}, false
 	}
-	spec := ItemSpec{Command: words[0], Fields: words[1:]}
+	spec := ItemSpec{Kind: words[0], Fields: words[1:]}
 	for i, f := range spec.Fields {
 		if !slices.Contains(knownFields, f) {
-			r.warn("%s: @spout.item %s: unknown field %q (use %s), ignored", name, spec.Command, f, strings.Join(knownFields, ", "))
+			r.warn("%s: @spout.item %s: unknown field %q (use %s), ignored", name, spec.Kind, f, strings.Join(knownFields, ", "))
 			return ItemSpec{}, false
 		}
 		if slices.Contains(spec.Fields[:i], f) {
-			r.warn("%s: @spout.item %s lists %s twice, ignored", name, spec.Command, f)
+			r.warn("%s: @spout.item %s lists %s twice, ignored", name, spec.Kind, f)
 			return ItemSpec{}, false
 		}
 	}
-	if !slices.Contains(spec.Fields, FieldTitle) {
-		r.warn("%s: @spout.item %s must list the title field, ignored", name, spec.Command)
+	if !spec.declares(FieldTitle) {
+		r.warn("%s: @spout.item %s must list the title field, ignored", name, spec.Kind)
 		return ItemSpec{}, false
 	}
 	return spec, true
 }
 
-// checkReferences warns about commands named in @spout.item that are not
+// parseAction reads the value of an @spout.action header,
+// `<kind> [--confirm] <title> <command> [<arg>…]`, and adds it to its kind.
+// A malformed declaration is reported as a warning and ignored.
+func (r *Registry) parseAction(cmd *Command, value string) {
+	bad := func(format string, args ...any) {
+		r.warn("%s: @spout.action %s: %s, ignored", cmd.Name, value, fmt.Sprintf(format, args...))
+	}
+	words, err := splitWords(value)
+	if err != nil {
+		bad("%v", err)
+		return
+	}
+	if len(words) == 0 {
+		bad("missing kind")
+		return
+	}
+	spec := cmd.Kind(words[0])
+	if spec == nil {
+		bad("no @spout.item %s", words[0])
+		return
+	}
+	words = words[1:]
+	var a ActionSpec
+	for len(words) > 0 && strings.HasPrefix(words[0], "--") {
+		if words[0] != "--confirm" {
+			bad("unknown flag %s", words[0])
+			return
+		}
+		a.Confirm = true
+		words = words[1:]
+	}
+	if len(words) < 2 {
+		bad("needs a title and a command")
+		return
+	}
+	if a.Title, err = parseTemplate(words[0]); err != nil {
+		bad("%v", err)
+		return
+	}
+	if a.Title.allArgs {
+		bad("{@} cannot be used in the title")
+		return
+	}
+	if a.Command = words[1]; !ValidName(a.Command) {
+		bad("%q is not a command name", a.Command)
+		return
+	}
+	fields := a.Title.fields()
+	for _, w := range words[2:] {
+		t, err := parseTemplate(w)
+		if err != nil {
+			bad("%v", err)
+			return
+		}
+		a.Args = append(a.Args, t)
+		fields = append(fields, t.fields()...)
+	}
+	for _, f := range fields {
+		if !spec.declares(f) {
+			bad("uses {%s}, which @spout.item %s does not declare", f, spec.Kind)
+			return
+		}
+	}
+	spec.Actions = append(spec.Actions, a)
+}
+
+// checkReferences warns about commands that actions run but that are not
 // installed, so a broken chain shows up before anyone picks it.
 func (r *Registry) checkReferences() {
 	for _, c := range r.Commands {
+		var missing []string
 		for _, s := range c.Items {
-			if !r.Exists(s.Command) {
-				r.warn("%s refers to %s, which is not installed", c.Name, s.Command)
+			for _, a := range s.Actions {
+				if !r.Exists(a.Command) && !slices.Contains(missing, a.Command) {
+					missing = append(missing, a.Command)
+					r.warn("%s refers to %s, which is not installed", c.Name, a.Command)
+				}
 			}
 		}
 	}
 	sort.Strings(r.Warnings)
-}
-
-// IsActions reports whether the view name shows is about one Item, an
-// ActionPanel or an Alert, which @spout.final return skips.
-func (r *Registry) IsActions(name string) bool {
-	if name == ConfirmAlertCommand {
-		return true
-	}
-	c := r.Commands[name]
-	return c != nil && c.Actions
 }
 
 // Exists reports whether name is a built-in or an installed command.
@@ -295,17 +371,20 @@ func (r *Registry) warn(format string, args ...any) {
 
 func hidden(name string) bool { return strings.HasPrefix(name, ".") }
 
-const (
-	headerLines    = 20
-	headerMaxBytes = 64 << 10
-)
+// headerMaxBytes bounds how much of a file is read looking for headers.
+const headerMaxBytes = 64 << 10
 
 var headerPattern = regexp.MustCompile(`@spout\.([a-z]+)(?:[ \t]+(.*?))?[ \t]*$`)
 
+// commentPrefixes start the comment lines a header block may contain.
+var commentPrefixes = []string{"#", "//", "--", ";", "/*", "*"}
+
 type header struct{ key, value string }
 
-// readHeaders collects `@spout.<key> <value>` markers from the first lines of a
-// file, in order, whatever comment syntax surrounds them.
+// readHeaders collects `@spout.<key> <value>` markers from the header block
+// at the top of a file, in order, whatever comment syntax surrounds them. The
+// block ends at the first line that is not blank, not a comment and has no
+// marker, which is where the code starts.
 func readHeaders(path string) ([]header, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -314,14 +393,30 @@ func readHeaders(path string) ([]header, error) {
 	defer f.Close()
 	var headers []header
 	r := bufio.NewReader(io.LimitReader(f, headerMaxBytes))
-	for range headerLines {
+	for {
 		line, err := r.ReadString('\n')
-		if m := headerPattern.FindStringSubmatch(strings.TrimRight(line, "\r\n")); m != nil {
+		line = strings.TrimRight(line, "\r\n")
+		if m := headerPattern.FindStringSubmatch(line); m != nil {
 			headers = append(headers, header{m[1], m[2]})
+		} else if !inHeaderBlock(line) {
+			break
 		}
 		if err != nil {
 			break
 		}
 	}
 	return headers, nil
+}
+
+func inHeaderBlock(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" {
+		return true
+	}
+	for _, p := range commentPrefixes {
+		if strings.HasPrefix(trimmed, p) {
+			return true
+		}
+	}
+	return false
 }

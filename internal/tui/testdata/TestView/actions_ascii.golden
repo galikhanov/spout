@@ -1,0 +1,20 @@
+  [1;35m❯ [m[90mSearch…[m                                                            [90m7 items[m
+[90m────────────────────────────────────────────────────────────────────────────────[m
+  [90mSafari[m  [90mpid 412[m                                           [90m12.5% CPU · 820 MB[m  
+  [90mTerminal[m  [90mpid 98[m                                           [90m3.1% CPU · 210 MB[m  
+  [90msleep[m  [90mpid 68453[m                                             [90m0.0% CPU · 1 MB[m  
+  [90ma process with a very long name that will not fit on one l…[m[90m[m  [90m0.1% CPU · 4 MB[m  
+  [90mRefresh[m  [90mtakes a moment[m                                                       
+  [90mFail on purpose[m                                                               
+  [90mRead the manual[m                                                               
+
+
+
+
+                                                [m[90m╭────────────────────────────╮[m[m
+                                                [m[90m│[m Quit Safari              [90m↵[m [90m│[m[m
+                                                [m[90m│[m[35m▌[m[1mForce quit Safari[m   [90mctrl-↵[m [90m│[m[m
+                                                [m[90m│[m Copy PID                   [90m│[m[m
+                                                [m[90m╰────────────────────────────╯[m[m
+[90m────────────────────────────────────────────────────────────────────────────────[m
+  [90mSpout[m[90m › [m[90mo/procs[m[90m › [mSafari                                 ↵ [90mrun[m[90m  ·  [mesc [90mclose[m

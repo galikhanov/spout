@@ -15,12 +15,9 @@ const (
 	CopyCommand = "spout/copy-to-clipboard"
 	// DetailCommand shows its arguments, one per line, in a Detail.
 	DetailCommand = "spout/detail"
-	// ConfirmAlertCommand asks before running another command. Its arguments
-	// are that command's name and arguments.
-	ConfirmAlertCommand = "spout/confirm-alert"
 )
 
-var builtins = map[string]bool{OpenCommand: true, CopyCommand: true, DetailCommand: true, ConfirmAlertCommand: true}
+var builtins = map[string]bool{OpenCommand: true, CopyCommand: true, DetailCommand: true}
 
 func runBuiltin(name string, args []string) Outcome {
 	switch name {
@@ -40,11 +37,6 @@ func runBuiltin(name string, args []string) Outcome {
 			return failure("%s: %v", name, err)
 		}
 		return Outcome{Kind: Finish, Then: Hide, Message: "Copied to the clipboard"}
-	case ConfirmAlertCommand:
-		if len(args) == 0 || args[0] == "" {
-			return failure("%s needs the command to run as its first argument", name)
-		}
-		return Outcome{Kind: ShowAlert, Confirm: Item{Command: args[0], Args: args[1:]}}
 	case DetailCommand:
 		return Outcome{Kind: ShowDetail, Text: strings.Join(args, "\n")}
 	}

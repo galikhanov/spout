@@ -18,14 +18,12 @@ import (
 type Command struct {
 	Name string
 	Path string
-	// Root lists the command on the root List, as an Item titled Title whose
-	// one action is titled ActionTitle.
-	Root        bool
-	Title       string
-	ActionTitle string
-	// Confirm asks, with an Alert titled by ActionTitle, before the command
-	// runs from the root List. Other Lists' actions ask only when they are
-	// marked --confirm themselves.
+	// Root lists the command on the root List, as an Item titled Title.
+	Root  bool
+	Title string
+	// Confirm asks, with an Alert titled by Title, before the command runs
+	// from the root List. Other Lists' actions ask only when they are marked
+	// --confirm themselves.
 	Confirm bool
 	// Output says where Spout shows what the command prints.
 	Output Output
@@ -52,6 +50,10 @@ const (
 )
 
 var outputs = []Output{List, Detail, Toast, HUD}
+
+// final reports whether a command of this output finishes the chain with a
+// message rather than opening a view.
+func (o Output) final() bool { return o == Toast || o == HUD }
 
 // Kind returns the command's declaration of the named kind, or nil.
 func (c *Command) Kind(name string) *ItemSpec {
@@ -154,22 +156,33 @@ func isDir(path string) bool {
 	return err == nil && info.IsDir()
 }
 
-// RootCommands returns the commands marked @spout.root, ordered by title.
-func (r *Registry) RootCommands() []*Command {
-	var out []*Command
+// RootItems are the Items of the root List, one for each command marked
+// @spout.root, ordered by title. Each is of a kind of its own, named after
+// its command, and its one action runs the command with no arguments: Open
+// for a command that opens a view, and Run for a final one.
+func (r *Registry) RootItems() []Item {
+	var cmds []*Command
 	for _, c := range r.Commands {
 		if c.Root {
-			out = append(out, c)
+			cmds = append(cmds, c)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool {
-		ti, tj := strings.ToLower(out[i].Title), strings.ToLower(out[j].Title)
+	sort.Slice(cmds, func(i, j int) bool {
+		ti, tj := strings.ToLower(cmds[i].Title), strings.ToLower(cmds[j].Title)
 		if ti != tj {
 			return ti < tj
 		}
-		return out[i].Name < out[j].Name
+		return cmds[i].Name < cmds[j].Name
 	})
-	return out
+	items := make([]Item, len(cmds))
+	for i, c := range cmds {
+		verb := "Open"
+		if c.Output.final() {
+			verb = "Run"
+		}
+		items[i] = Item{Kind: c.Name, Title: c.Title, Actions: []Action{{Title: verb, Command: c.Name, Confirm: c.Confirm}}}
+	}
+	return items
 }
 
 func (r *Registry) add(name, dir string) {
@@ -384,14 +397,9 @@ func parseRun(a *ActionSpec, spec *ItemSpec, words []string) error {
 	return nil
 }
 
-// rootActionTitle is the title of a root Item's action when @spout.root
-// does not give one.
-const rootActionTitle = "Open"
-
-// parseRoot reads the value of an @spout.root header,
-// `[--confirm] [<title> [<action title>]]`. A malformed declaration is
-// reported as a warning and ignored, which leaves the command off the root
-// List.
+// parseRoot reads the value of an @spout.root header, `[--confirm] [<title>]`.
+// A malformed declaration is reported as a warning and ignored, which leaves
+// the command off the root List.
 func (r *Registry) parseRoot(cmd *Command, value string) {
 	bad := func(format string, args ...any) {
 		r.warn("%s: @spout.root %s: %s, ignored", cmd.Name, value, fmt.Sprintf(format, args...))
@@ -406,30 +414,15 @@ func (r *Registry) parseRoot(cmd *Command, value string) {
 		bad("%v", err)
 		return
 	}
-	if len(words) > 2 {
-		bad("takes a title and an action title, quote any title with spaces")
+	if len(words) > 1 {
+		bad("takes one title, quote a title with spaces")
 		return
 	}
-	titles := []string{cmd.Name, rootActionTitle}
-	for i, w := range words {
-		t, err := parseTemplate(w)
-		if err != nil {
-			bad("%v", err)
-			return
-		}
-		if len(t.columns()) > 0 {
-			bad("a root command has no Item, so its titles cannot use placeholders")
-			return
-		}
-		if s := plainField(t.render(nil)); s != "" {
-			titles[i] = s
-		}
+	title := cmd.Name
+	if len(words) == 1 && plainField(words[0]) != "" {
+		title = plainField(words[0])
 	}
-	if confirm && titles[1] == rootActionTitle {
-		bad("--confirm needs an action title for its Alert to ask with")
-		return
-	}
-	cmd.Root, cmd.Confirm, cmd.Title, cmd.ActionTitle = true, confirm, titles[0], titles[1]
+	cmd.Root, cmd.Confirm, cmd.Title = true, confirm, title
 }
 
 // parseFlags reads the flags at the start of an @spout.action or @spout.root

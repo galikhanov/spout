@@ -114,7 +114,7 @@ Headers sit in the comment block at the top of the `main` file, so any language 
 
 | Header | Meaning |
 |---|---|
-| `@spout.root [--confirm] [<title> [<action title>]]` | Listed on the root List with this title, which defaults to the command name. The action title, `Open` by default, is what Enter shows and what `--confirm` asks. Run with no arguments. |
+| `@spout.root [--confirm] [<title>]` | Listed on the root List with this title, which defaults to the command name. Enter shows **Open** for a command that opens a view and **Run** for a final one. Run with no arguments. |
 | `@spout.item <kind> <column>…` | Declares a kind of Item and the names of its columns, in order. Repeat for each kind. |
 | `@spout.action <kind> [--confirm] <title> <command> [<arg>…]` | Declares an action of a kind. Repeat for each action, in order. |
 | `@spout.output list\|detail\|toast\|hud` | Where Spout shows what the command prints. Defaults to `list`. |
@@ -160,10 +160,10 @@ The value is split like a shell would split it, with `"…"`, `'…'` and backsl
 | `{name}` | The Item's column of that name, a field such as `{title}` or an argument such as `{path}`. The kind must declare it. |
 | `{{`, `}}` | A literal `{` or `}`. |
 
-`--confirm` shows an Alert before the action runs. Use it when the action cannot be undone, such as Force quit in [example/process-list](examples/commands/example/process-list/main.sh). `@spout.root` takes the same flag, together with an action title for the Alert to ask with, as in [example/empty-trash](examples/commands/example/empty-trash/main.sh):
+`--confirm` shows an Alert before the action runs. Use it when the action cannot be undone, such as Force quit in [example/process-list](examples/commands/example/process-list/main.sh). `@spout.root` takes the same flag, and its Alert asks with the command's title, as in [example/empty-trash](examples/commands/example/empty-trash/main.sh):
 
 ```sh
-# @spout.root --confirm "Empty Trash" "Empty the Trash"
+# @spout.root --confirm "Empty Trash"
 ```
 
 Confirmation belongs to the action, not the command: another List's action that runs `example/empty-trash` asks only if it is marked `--confirm` too.

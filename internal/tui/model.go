@@ -225,8 +225,8 @@ func (m *Model) ExitCode() int { return m.exitCode }
 func (m *Model) Message() string { return m.message }
 
 func rootStep(reg *spout.Registry, dir string) *step {
-	roots := reg.RootCommands()
-	if len(roots) == 0 {
+	items := reg.RootItems()
+	if len(items) == 0 {
 		// The warnings usually say why no command made it to the root List,
 		// and this Detail stands in for that List.
 		text := fmt.Sprintf("No root commands in %s.\n\nAdd a command folder there whose main file has a line containing @spout.root.", dir)
@@ -234,11 +234,6 @@ func rootStep(reg *spout.Registry, dir string) *step {
 			text += "\n\nWarnings:\n\n" + strings.Join(reg.Warnings, "\n")
 		}
 		return &step{title: "Spout", kind: detailView, exitCode: 1, doc: newDocument(text, true, "")}
-	}
-	items := make([]spout.Item, len(roots))
-	for i, c := range roots {
-		items[i] = spout.Item{Kind: c.Name, Title: c.Title,
-			Actions: []spout.Action{{Title: c.ActionTitle, Command: c.Name, Confirm: c.Confirm}}}
 	}
 	s := &step{title: "Spout", kind: listView, items: items}
 	s.matches = filter(items, "")

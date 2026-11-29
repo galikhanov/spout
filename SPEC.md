@@ -173,7 +173,7 @@ Headers are read from the top of the `main` file, the header block. It ends at t
 
 | Header | Meaning |
 |---|---|
-| `@spout.root [--confirm] [<title> [<action title>]]` | Lists the command on the root List, as an Item titled `<title>` with one action titled `<action title>`, and runs it from there with no arguments. The title defaults to the command name and the action title to `Open`. The value is split into words like an `@spout.action` value, so a title with spaces is quoted. `--confirm` works as it does there and needs an action title, which the Alert asks with. A root command has no Item, so its titles cannot use placeholders; `{{` and `}}` still stand for `{` and `}`. |
+| `@spout.root [--confirm] [<title>]` | Lists the command on the root List, as an Item titled `<title>`, and runs it from there with no arguments. The title defaults to the command name. Its one action is **Open** when the command opens a view and **Run** when it is final. The value is split into words like an `@spout.action` value, so a title with spaces is quoted; the title is plain text, with no placeholders. `--confirm` works as it does there, and the Alert asks with the title, so a confirmed command's title reads as a question, such as "Empty Trash". |
 | `@spout.item <kind> <column>…` | Declares one kind of Item this command prints: its name and the names of its columns, in order. Kind and column names use `a-z`, `0-9` and `-`, and `title` is required. Repeat the header for each kind. Required when the command's output is `list`, and not allowed otherwise. |
 | `@spout.action <kind> …` | Declares one action of a kind (see *Actions*). Repeat it for each action, in order. Every kind needs at least one. |
 | `@spout.output list\|detail\|toast\|hud` | Where Spout shows what the command prints, and so where it goes next. Defaults to `list` (see *Running a command*). |
@@ -181,7 +181,7 @@ Headers are read from the top of the `main` file, the header block. It ends at t
 At startup Spout warns about the following on the root List or, when there are no root commands, in the Detail that says so. The declaration a warning is about is ignored:
 
 - unknown headers, and unknown or repeated `@spout.output` values; an unknown value is treated as `list`,
-- `@spout.root` declarations that are malformed, repeated, use an unknown flag or placeholders, or use `--confirm` without an action title; a malformed one leaves the command off the root List,
+- `@spout.root` declarations that are malformed, repeated or use an unknown flag; a malformed one leaves the command off the root List,
 - `@spout.item` declarations that are malformed, repeat a kind or a column, or leave out `title`,
 - argument columns that no action of their kind uses, which usually means a misspelt field name,
 - `@spout.action` declarations that are malformed, name an undeclared kind, use an unknown flag, or use a column their kind does not declare,
@@ -220,7 +220,7 @@ In the CLI, `hud` is an exit because the macOS app will run the CLI in a termina
 
 ## Navigation
 
-- Spout keeps a navigation stack. The first view is the root List: an Item for every `@spout.root` command, with the title and the one action its `@spout.root` declares. A root command that is final runs straight from it, as Raycast runs commands from root search: `example/lock-screen` locks the screen on Enter.
+- Spout keeps a navigation stack. The first view is the root List: an Item for every `@spout.root` command, with the title its `@spout.root` declares and one action, Open or Run. A root command that is final runs straight from it, as Raycast runs commands from root search: `example/lock-screen` locks the screen on Enter.
 - Running an action whose command prints Items, or shows a Detail, pushes the result. The Item's title is added to the breadcrumb.
 - **Esc** pops back to the previous view and shows it exactly as it was: the same search text, cursor and scroll position. Spout does not re-run the previous command, because nothing has happened since it ran.
 - After a `toast` command, Spout does re-run the List the action was run from, because the action has probably changed it. The search text stays. The cursor stays on the same Item, found by its kind and argument columns; if that Item is gone, the cursor stays at the same position.
@@ -295,7 +295,7 @@ How the image is drawn depends on the terminal:
 
 ### Alert
 
-Shown over the List before an action marked `--confirm` runs, whether from the List or the ActionPanel, and on the root List before a `@spout.root --confirm` command runs. Its question is the action's title, such as "Force quit sleep?" or, on the root List, "Empty the Trash?". It is followed by "↵ confirm · esc cancel". Enter runs the action; Esc goes back to the List.
+Shown over the List before an action marked `--confirm` runs, whether from the List or the ActionPanel, and on the root List before a `@spout.root --confirm` command runs. Its question is the action's title, such as "Force quit sleep?", or on the root List the command's title, such as "Empty Trash?". It is followed by "↵ confirm · esc cancel". Enter runs the action; Esc goes back to the List.
 
 ### Toast
 

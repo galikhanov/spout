@@ -413,7 +413,13 @@ func (m *Model) detailView(th theme, t *step) []string {
 // alertDialog is the Alert: its question and the two keys, drawn on a raised
 // block, or in a border where the terminal cannot tint a background.
 func (m *Model) alertDialog(th theme, t *step) string {
-	q := m.clean(question(t.confirm.Title))
+	ask := t.confirm.Title
+	if t.command == "" {
+		// A root Item's one action is only Open or Run, so the Alert asks
+		// with the command's title, such as "Empty Trash".
+		ask = t.overlayItem.Title
+	}
+	q := m.clean(question(ask))
 	raised := lipgloss.NewStyle()
 	if th.tint {
 		raised = raised.Background(th.selBg)

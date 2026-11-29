@@ -5,7 +5,9 @@ import (
 	"context"
 	"image"
 	pngenc "image/png"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -148,11 +150,19 @@ func TestBuiltins(t *testing.T) {
 		t.Errorf("spout/open = %#v", c)
 	}
 
-	again, err := Discover(t.TempDir())
+	// Built-ins run with /bin/sh from the binary, so each must be one shell
+	// script with nothing beside it.
+	err = fs.WalkDir(builtinFiles, "builtins", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, _ := builtinFiles.ReadFile(p)
+		if path.Base(p) != "main.sh" || !strings.HasPrefix(string(data), "#!/bin/sh\n") {
+			t.Errorf("%s: a built-in is a main.sh file for /bin/sh", p)
+		}
+		return nil
+	})
 	if err != nil {
 		t.Fatal(err)
-	}
-	if again.Commands["spout/detail"].Path != reg.Commands["spout/detail"].Path {
-		t.Error("the built-ins are written to the cache once and reused")
 	}
 }

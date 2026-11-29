@@ -56,8 +56,14 @@ func Execute(ctx context.Context, reg *Registry, name string, args []string) Out
 }
 
 func runCommand(ctx context.Context, cmd *Command, args []string) Outcome {
-	c := exec.CommandContext(ctx, cmd.Path, args...)
-	c.Dir = filepath.Dir(cmd.Path)
+	var c *exec.Cmd
+	if cmd.Script != "" {
+		// sh names the script by its $0, which here is the command's name.
+		c = exec.CommandContext(ctx, "/bin/sh", append([]string{"-c", cmd.Script, cmd.Name}, args...)...)
+	} else {
+		c = exec.CommandContext(ctx, cmd.Path, args...)
+		c.Dir = filepath.Dir(cmd.Path)
+	}
 	killGroupOnCancel(c)
 	var stdout, stderr bytes.Buffer
 	c.Stdout = &stdout

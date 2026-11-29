@@ -14,10 +14,14 @@ import (
 	"strings"
 )
 
-// Command is an executable found under the commands directory.
+// Command is an executable found under the commands directory, or a
+// built-in.
 type Command struct {
 	Name string
-	Path string
+	// Path is the command's main file. A built-in has none: Script is its
+	// shell script instead, which runs with /bin/sh.
+	Path   string
+	Script string
 	// Root lists the command on the root List, as an Item titled Title.
 	Root  bool
 	Title string
@@ -185,15 +189,37 @@ func (r *Registry) RootItems() []Item {
 	return items
 }
 
+// add registers the command in folder dir, named name, from its main file.
 func (r *Registry) add(name, dir string) {
 	if !ValidName(name) {
 		r.warn("%s/: invalid command name (use a-z, 0-9 and -), folder ignored", name)
 		return
 	}
+	path, ok := r.mainFile(name, dir)
+	if !ok {
+		return
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		r.warn("%s/%s: %v", name, filepath.Base(path), err)
+		return
+	}
+	defer f.Close()
+	headers, err := readHeaders(f)
+	if err != nil {
+		r.warn("%s/%s: %v", name, filepath.Base(path), err)
+		return
+	}
+	r.define(&Command{Name: name, Path: path}, headers)
+}
+
+// mainFile finds the one executable main file in dir, the folder of the
+// command name, and warns when there is none.
+func (r *Registry) mainFile(name, dir string) (string, bool) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		r.warn("%s/: %v", name, err)
-		return
+		return "", false
 	}
 	var mains []string
 	for _, e := range entries {
@@ -205,28 +231,30 @@ func (r *Registry) add(name, dir string) {
 	switch len(mains) {
 	case 0:
 		r.warn("%s/: no %s file, skipped", name, entryName)
-		return
+		return "", false
 	case 1:
 	default:
 		r.warn("%s/: several %s files (%s), skipped", name, entryName, strings.Join(mains, ", "))
-		return
+		return "", false
 	}
 	path := filepath.Join(dir, mains[0])
 	info, err := os.Stat(path)
 	if err != nil {
 		r.warn("%s/%s: %v", name, mains[0], err)
-		return
+		return "", false
 	}
 	if info.Mode()&0o111 == 0 {
 		r.warn("%s/%s: not executable, skipped", name, mains[0])
-		return
+		return "", false
 	}
-	headers, err := readHeaders(path)
-	if err != nil {
-		r.warn("%s/%s: %v", name, mains[0], err)
-		return
-	}
-	cmd := &Command{Name: name, Path: path, Title: name, Output: List}
+	return path, true
+}
+
+// define fills cmd in from its headers and registers it. Problems become
+// warnings, and the declarations they are about are ignored.
+func (r *Registry) define(cmd *Command, headers []header) {
+	name := cmd.Name
+	cmd.Title, cmd.Output = name, List
 	outputSeen := false
 	var actions []string
 	for _, h := range headers {
@@ -474,14 +502,9 @@ type header struct{ key, value string }
 // at the top of a file, in order, whatever comment syntax surrounds them. The
 // block ends at the first line that is not blank, not a comment and has no
 // marker, which is where the code starts.
-func readHeaders(path string) ([]header, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
+func readHeaders(file io.Reader) ([]header, error) {
 	var headers []header
-	r := bufio.NewReader(io.LimitReader(f, headerMaxBytes))
+	r := bufio.NewReader(io.LimitReader(file, headerMaxBytes))
 	for {
 		line, err := r.ReadString('\n')
 		line = strings.TrimRight(line, "\r\n")
@@ -491,8 +514,11 @@ func readHeaders(path string) ([]header, error) {
 		} else if !inHeaderBlock(line) {
 			break
 		}
-		if err != nil {
+		if err == io.EOF {
 			break
+		}
+		if err != nil {
+			return nil, err
 		}
 	}
 	return headers, nil

@@ -9,19 +9,6 @@ import (
 	"testing"
 )
 
-// TestMain points the cache, where the built-ins are written, at a temporary
-// folder.
-func TestMain(m *testing.M) {
-	cache, err := os.MkdirTemp("", "spout-cache-")
-	if err != nil {
-		panic(err)
-	}
-	os.Setenv("XDG_CACHE_HOME", cache)
-	code := m.Run()
-	os.RemoveAll(cache)
-	os.Exit(code)
-}
-
 func writeScript(t *testing.T, dir, rel, body string) {
 	t.Helper()
 	path := filepath.Join(dir, rel)

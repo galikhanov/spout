@@ -192,7 +192,7 @@ Together, the `@spout.action` headers form the dependency graph of the installed
 
 ## Running a command
 
-Spout runs the command's `main` file in the command's folder, with its arguments, and captures stdout and stderr. Arguments are the only input: root commands get none, every other command gets the arguments its action filled in, and stdin is always `/dev/null`. As a result, v1 commands cannot be interactive. The outcome depends on the exit code, what the command prints, and its `@spout.output`. A command whose output is `toast` or `hud` is a *final* command: it finishes the chain with a message instead of opening a view.
+Spout runs the command's `main` file in the command's folder, with its arguments, and captures stdout and stderr. Arguments are the only input: root commands get none, every other command gets the arguments its action filled in, and stdin is always `/dev/null`. A path passed as an argument should be absolute, because the command that gets it runs in its own folder. As a result, v1 commands cannot be interactive. The outcome depends on the exit code, what the command prints, and its `@spout.output`. A command whose output is `toast` or `hud` is a *final* command: it finishes the chain with a message instead of opening a view.
 
 | Exit | `@spout.output` | Prints | Result |
 |---|---|---|---|
@@ -302,7 +302,7 @@ A message shown in place of the breadcrumb for about 3 seconds. It is how a `toa
 
 ## Built-ins
 
-Built-ins are ordinary commands of the `spout` owner, written in shell like any other. They ship inside the `spout` binary, and at startup Spout writes them to its cache, once per version of their files, and loads them with the installed commands.
+Built-ins are ordinary commands of the `spout` owner, written in shell like any other. They ship inside the `spout` binary, which runs each one with `/bin/sh` and loads them with the installed commands. A built-in has no folder of its own, so it runs in Spout's working directory.
 
 | Command | Does | Header |
 |---|---|---|
@@ -319,7 +319,7 @@ The root List is not a command. Spout builds it from the root commands it found.
 - Written in Go, built as a single binary called `spout`, and released under the MIT license.
 - The UI uses Bubble Tea and Lip Gloss, and Glamour for Markdown; matching uses `github.com/sahilm/fuzzy`.
 - Reads commands from `~/.config/spout/commands/`, or from `$XDG_CONFIG_HOME/spout/commands/` when that variable is set.
-- Writes the built-ins to `builtins/<hash>/` in its cache folder: `$XDG_CACHE_HOME/spout/` when that variable is set, otherwise the system's, such as `~/Library/Caches/spout/` on macOS. The hash names the version of their files, so a newer binary never runs an older copy. The built-ins' sources live in `internal/spout/builtins/`.
+- The built-ins' sources live in `internal/spout/builtins/`, one `main.sh` for each, and are compiled into the binary.
 - The examples in this repository live in `examples/commands/example/`, so linking `~/.config/spout/commands` to `examples/commands` installs them.
 
 ## Parked

@@ -189,7 +189,7 @@ An image, `![alt](destination)`, is drawn where it appears, on lines of its own.
 
 ## Running
 
-A command runs in its own folder and gets its input only from its arguments: root commands get none, others get what their action filled in, and stdin is `/dev/null`. Spout captures stdout and stderr.
+A command runs in its own folder and gets its input only from its arguments: root commands get none, others get what their action filled in, and stdin is `/dev/null`. Pass paths as absolute paths, since the command that gets them runs in another folder. Spout captures stdout and stderr.
 
 | Exit | Output | Result |
 |---|---|---|

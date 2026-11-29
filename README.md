@@ -4,7 +4,7 @@ Spout is a keyboard launcher for the terminal where every command is a plain exe
 
 There is no SDK and no plugin runtime: if you can write a shell script that prints tab-separated lines, you can write a Spout command.
 
-This README covers the commands API. [SPEC.md](SPEC.md) has the complete rules.
+This README walks through writing commands. [SPEC.md](SPEC.md) is the reference, with every header, field, placeholder and rule.
 
 ## Quick start
 
@@ -24,7 +24,7 @@ The second step installs the examples in [examples/commands/example/](examples/c
 
 ## Your first command
 
-A command is a folder `<owner>/<command>/` with one executable file named `main` in it, with any extension:
+A command is a folder `<owner>/<command>/` with one executable file named `main` in it, with any extension. The owner is usually your GitHub username:
 
 ```
 ~/.config/spout/commands/
@@ -46,17 +46,13 @@ echo "Hello from Spout!"
 chmod +x ~/.config/spout/commands/jane/hello/main.sh
 ```
 
-`@spout.root` lists it on the root List as "Say Hello". `@spout.output hud` makes it a final command: it finishes the chain instead of printing Items, and its stdout is the result message, shown in a HUD. In the terminal, Spout exits and prints `Hello from Spout!`.
+`@spout.root` lists it on the root List as "Say Hello". `@spout.output hud` makes it a final command: it finishes the chain instead of printing Items, and its stdout is the result message, shown in a HUD. On the root List, Enter reads **Run** for a final command and **Open** for one that opens a view. In the terminal, Spout exits and prints `Hello from Spout!`.
+
+Headers live in the comment block at the top of the file, whatever the comment syntax, so a command can be written in any language.
 
 ## A command that prints a List
 
-Most commands print Items. Each Item is one line of tab-separated columns:
-
-```
-kind<TAB>column…
-```
-
-The headers declare which kinds of Item the command prints, which columns each kind has, and what its actions run. From [examples/commands/example/apps/main.sh](examples/commands/example/apps/main.sh):
+Most commands print Items, one per line, as tab-separated columns: the kind, then one column for each name the kind declares. From [examples/commands/example/apps/main.sh](examples/commands/example/apps/main.sh):
 
 ```sh
 #!/bin/sh
@@ -74,7 +70,7 @@ done
 - Each `@spout.action` adds an action to the kind. `{path}` and `{title}` are filled in from the Item's columns.
 - Enter runs the first action, Ctrl-Enter the second, and Ctrl-K opens the ActionPanel with all of them.
 
-Arguments are never shown or searched. They carry whatever the actions need, such as a path, a PID or a URL.
+Besides `title`, the fields are `subtitle`, shown dim after the title; `keywords`, searched but not shown; `accessories`, shown on the right; and `detail`, shown next to the List (see *Showing details*). Every other column is an argument, such as a path, a PID or a URL. One command can print several kinds, each with its own columns and actions.
 
 ## Chaining commands
 
@@ -98,114 +94,64 @@ for c in red green blue; do
 done
 ```
 
-`example/demo-colors` has no `@spout.root`, so it is not on the root List: it is only reached through the action. An action does not care what its command outputs.
+`example/demo-colors` has no `@spout.root`, so it is not on the root List: it is only reached through the action. Actions always name commands in full, as `owner/command`.
 
-## Commands
+## Where the output goes
 
-- Every command is named `owner/command`, both parts using `a-z`, `0-9` and `-`. The owner is usually a GitHub username.
-- The folder holds exactly one executable `main` file, with a shebang and the executable bit. Anything else in the folder, such as data files and helpers, belongs to the command. A command runs in its own folder, so [example/emoji](examples/commands/example/emoji/main.sh) reads `data/emoji.tsv` by that relative path.
-- Files directly in an owner folder and hidden files are ignored.
-- The `spout` owner is reserved for the built-ins.
-- Actions always use full names: `jane/gh-pr`, never `gh-pr`.
+`@spout.output` says what Spout does with a command's stdout:
 
-## Headers
+- `list`, the default: the Items of a List, as above.
+- `detail`: Markdown, shown in a Detail.
+- `toast`: a message. Spout runs the List the action came from again and shows the message in a Toast, so it suits actions that change that List. [example/process-kill](examples/commands/example/process-kill/main.sh) kills a process, and the process list comes back without it.
+- `hud`: a message. Spout closes and shows it.
 
-Headers sit in the comment block at the top of the `main` file, so any language works. A header is any line there that contains `@spout.<key>`, whatever comment syntax surrounds it (`#`, `//`, `--`, `;`, `/*` or `*`; a closing `*/` is not part of the value). The block ends at the first line of code.
+A command that exits with a non-zero status shows its stderr instead.
 
-| Header | Meaning |
-|---|---|
-| `@spout.root [--confirm] [<title>]` | Listed on the root List with this title, which defaults to the command name. Enter shows **Open** for a command that opens a view and **Run** for a final one. Run with no arguments. |
-| `@spout.item <kind> <column>…` | Declares a kind of Item and the names of its columns, in order. Repeat for each kind. |
-| `@spout.action <kind> [--confirm] <title> <command> [<arg>…]` | Declares an action of a kind. Repeat for each action, in order. |
-| `@spout.output list\|detail\|toast\|hud` | Where Spout shows what the command prints. Defaults to `list`. |
+## Asking first
 
-`@spout.output` names where the command's stdout goes:
-
-| Output | Shows stdout as | Then |
-|---|---|---|
-| `list` (default) | Items in a List, which is pushed | The List's actions continue the chain. |
-| `detail` | Markdown in a Detail, which is pushed | Esc goes back. |
-| `toast` | A message in a Toast | Spout re-runs the List the action came from. Use it for actions that change that List, such as killing a process. |
-| `hud` | A message in a HUD | Spout closes. In the terminal it prints the message and exits with status 0. |
-
-`toast` and `hud` commands are *final*: they finish the chain. Only `list` commands declare `@spout.item`.
-
-Spout checks the headers at startup and shows warnings on the root List: unknown headers, malformed declarations, placeholders a kind does not declare, argument columns no action uses, and actions that run a command which is not installed.
-
-## Items
-
-| Field | Meaning |
-|---|---|
-| `title` | Required in every kind and must not be empty. Shown and searched. |
-| `subtitle` | Shown dim after the title. |
-| `keywords` | Space-separated words that are searched but not shown. |
-| `accessories` | Shown dim on the right, such as `0.0% CPU · 1 MB`. |
-| `detail` | Markdown shown in a pane next to the List (see *Item detail*). |
-
-- Each line has one column for each name its kind lists, in that order. A column named after a field is shown or searched; any other column is an argument, which only actions use.
-- One command can print several kinds, and one List can mix them. Kind names are local to the command that declares them.
-- Inside a column, `\t`, `\n` and `\\` are decoded, so escape real tabs and newlines. ANSI escapes are stripped from fields. Only `detail` keeps its line breaks; the other fields show them as spaces.
-- A line that does not match its kind (more or fewer columns than it declares, an empty title, an undeclared kind) turns the whole output into an error Detail, which shows each such line and why it is not an Item.
-
-## Actions
+`--confirm` shows an Alert before an action runs. Use it when the action cannot be undone, such as Force quit in [example/process-list](examples/commands/example/process-list/main.sh):
 
 ```sh
-# @spout.action <kind> [--confirm] <title> <command> [<arg>…]
+# @spout.action process --confirm "Force quit {title}" example/process-kill {pid} KILL {title}
 ```
 
-The value is split like a shell would split it, with `"…"`, `'…'` and backslash escapes, but nothing is expanded. The title and every argument are templates filled in from the Item:
-
-| Placeholder | Becomes |
-|---|---|
-| `{name}` | The Item's column of that name, a field such as `{title}` or an argument such as `{path}`. The kind must declare it. |
-| `{{`, `}}` | A literal `{` or `}`. |
-
-`--confirm` shows an Alert before the action runs. Use it when the action cannot be undone, such as Force quit in [example/process-list](examples/commands/example/process-list/main.sh). `@spout.root` takes the same flag, and its Alert asks with the command's title, as in [example/empty-trash](examples/commands/example/empty-trash/main.sh):
+`@spout.root` takes the same flag, and its Alert asks with the command's title, as in [example/empty-trash](examples/commands/example/empty-trash/main.sh):
 
 ```sh
 # @spout.root --confirm "Empty Trash"
 ```
 
-Confirmation belongs to the action, not the command: another List's action that runs `example/empty-trash` asks only if it is marked `--confirm` too.
+## Showing details
 
-## Item detail
-
-A kind with the `detail` field shows the Markdown of the Item under the cursor in a pane to the right of the List, like Raycast's `List.Item.Detail`. [example/screenshots](examples/commands/example/screenshots/main.sh) previews each screenshot with an image:
+A kind with the `detail` field shows the Markdown of the Item under the cursor in a pane to the right of the List. [example/screenshots](examples/commands/example/screenshots/main.sh) previews each screenshot with an image:
 
 ```sh
 # @spout.item screenshot title subtitle accessories detail path
 printf 'screenshot\t%s\t%s\t%s\t![](<%s>)\t%s\n' "$name" "$dir" "$size" "$path" "$path"
 ```
 
-- The detail is printed with the Item, so keep it cheap to produce and short: it is cut at 8 KB, and the pane does not scroll. For anything slow or long, add an action that pushes a Detail.
-- Put a path in `<…>` when it may contain spaces.
-- The pane needs a window at least 72 columns wide and takes half of it; accessories make way for it.
+The detail is printed with every Item, so keep it short and cheap to produce. For anything slow or long, add an action that opens a Detail.
 
-## Markdown
-
-A Detail and the detail pane render Markdown as GitHub does, and keep every line break, so plain text keeps its lines. Errors are shown as plain text.
-
-An image, `![alt](destination)`, is drawn where it appears, on lines of its own. The destination is a local path, a `file:` URL, or a `data:` URI. A relative path starts from the folder of the command that printed the Markdown, so Markdown passed to another command, such as `spout/detail`, needs absolute paths. Spout reads PNG, JPEG and GIF. An image is drawn at its own size, shrunk to fit but never enlarged. Terminals with the kitty graphics protocol, such as Kitty, Ghostty and Rex, draw it at full resolution; other terminals get half blocks.
-
-## Running
-
-A command runs in its own folder and gets its input only from its arguments: root commands get none, others get what their action filled in, and stdin is `/dev/null`. Pass paths as absolute paths, since the command that gets them runs in another folder. Spout captures stdout and stderr.
-
-| Exit | Output | Result |
-|---|---|---|
-| 0 | `list` | A List of the Items, or "No results" for empty output. |
-| 0 | `detail` | A Detail showing stdout as Markdown. To show an image, print Markdown that links to it, not the image itself. |
-| 0 | `toast`, `hud` | The trimmed stdout is the message. |
-| ≠ 0 | any | A Detail showing stderr and the exit code. |
+Markdown is GitHub's, and images are drawn where they appear: at full resolution in terminals with the kitty graphics protocol, such as Kitty, Ghostty and Rex, and with half blocks elsewhere. Put a path in `<…>` when it may contain spaces.
 
 ## Built-ins
 
-Built-ins are ordinary shell commands of the `spout` owner, shipped inside the binary. Their sources are in [internal/spout/builtins/spout/](internal/spout/builtins/spout/).
+The `spout` owner is reserved for built-ins, which ship inside the binary:
 
-| Command | Does |
-|---|---|
-| `spout/open <target>` | Opens a file, app or URL with `open` or `xdg-open`. Output `hud`. |
-| `spout/copy <text>` | Copies the text, with OSC 52 as a fallback. Output `hud`. |
-| `spout/copy-file <path>` | Copies a file: images as image data, other files as a file. Output `hud`. |
-| `spout/reveal <path>` | Shows a file selected in Finder or the Linux file manager. Output `hud`. |
-| `spout/detail <text>…` | Shows its arguments, one per line, in a Detail, as Markdown. Output `detail`. |
+- `spout/open <target>` opens a file, app or URL.
+- `spout/copy <text>` copies text to the clipboard.
+- `spout/copy-file <path>` copies a file, and an image as image data.
+- `spout/reveal <path>` shows a file in Finder or the Linux file manager.
+- `spout/detail <text>…` shows its arguments as Markdown in a Detail.
+
+## Good to know
+
+- A command runs in its own folder, so it reads its own files by relative paths, as [example/emoji](examples/commands/example/emoji/main.sh) reads `data/emoji.tsv`. Paths it passes to other commands, including image paths in Markdown it passes to `spout/detail`, should be absolute.
+- A command gets its input only from its arguments, and stdin is empty.
+- Escape tabs, newlines and backslashes inside a column as `\t`, `\n` and `\\`.
+- A line that does not match its kind turns the whole output into an error Detail, which shows each such line and why.
+- Spout checks the headers at startup and shows what is wrong on the root List, such as a misspelt field or an action that runs a command which is not installed.
+
+## Reference
+
+SPEC.md covers each part in full: [Items](SPEC.md#items), [Actions](SPEC.md#actions), [Item detail](SPEC.md#item-detail), [Headers](SPEC.md#headers), [Running a command](SPEC.md#running-a-command), [Detail and Markdown](SPEC.md#detail) and [Built-ins](SPEC.md#built-ins).

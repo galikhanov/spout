@@ -333,6 +333,7 @@ These are deliberately out of v1. Each can be added later without breaking exist
 - **Per-Item actions:** hiding some of a kind's actions on one Item. Today a producer declares a second kind instead.
 - **Item detail:** metadata rows below the Markdown, like Raycast's `List.Item.Detail.Metadata`; scrolling the pane; a key that hides it.
 - **Terminal graphics:** the iTerm2 and Sixel image protocols, and the kitty protocol through tmux.
+- **Glamour's own images:** once a Glamour release includes its image support (charmbracelet/glamour#598), drawing images with its kitty placeholder mode instead of Spout's own code. That mode has no half-block fallback, so it would mean dropping images in terminals without the kitty protocol, and rendering documents off the UI goroutine, as Glamour decodes images while it renders.
 - **Sections:** headings that group the Items of a List.
 - **Real columns:** several accessories, each aligned as its own column.
 - **Icons.**

@@ -36,39 +36,40 @@ func (m *Model) View() tea.View {
 	var lines []string
 	var cursor *tea.Cursor
 
-	covered := t.overlay != noOverlay
-	switch t.kind {
-	case listView:
-		search, x := m.searchBar(th, t, covered)
+	if l := t.list; l != nil {
+		covered := l.overlay != nil
+		search, x := m.searchBar(th, l)
 		lines = append(lines, search, m.rule(th))
 		if m.showsPane(t) {
-			lines = append(lines, m.splitLines(th, t, covered)...)
+			lines = append(lines, m.splitLines(th, l, covered)...)
 		} else {
-			lines = append(lines, m.listLines(th, t, covered, m.width, true)...)
+			lines = append(lines, m.listLines(th, l, covered, m.width, true)...)
 		}
 		if !covered && m.run == nil {
 			cursor = tea.NewCursor(x, 0)
 			cursor.Shape = tea.CursorBar
 		}
-	case detailView:
+	} else {
 		lines = append(lines, "")
-		lines = append(lines, m.detailView(th, t)...)
+		lines = append(lines, m.detailView(th, t.detail)...)
 	}
 	lines = fillLines(lines, m.height-2)
 	lines = append(lines, m.rule(th), m.bottomBar(th, t))
 
 	out := strings.Join(lines, "\n")
-	switch t.overlay {
-	case alertOverlay:
-		box := m.alertDialog(th, t)
-		out = overlay(out, m.height, box, (m.width-width(box))/2, (m.height-lipgloss.Height(box))/2)
-	case panelOverlay:
-		box := m.actionPanel(th, t)
-		x := m.width - width(box) - m.margin()
-		if m.width < narrowPanel {
-			x = (m.width - width(box)) / 2
+	if t.list != nil {
+		switch o := t.list.overlay.(type) {
+		case *alert:
+			box := m.alertDialog(th, t, o)
+			out = drawOver(out, m.height, box, (m.width-width(box))/2, (m.height-lipgloss.Height(box))/2)
+		case *actionPanel:
+			box := m.panelDialog(th, o)
+			x := m.width - width(box) - m.margin()
+			if m.width < narrowPanel {
+				x = (m.width - width(box)) / 2
+			}
+			out = drawOver(out, m.height, box, x, m.height-2-lipgloss.Height(box))
 		}
-		out = overlay(out, m.height, box, x, m.height-2-lipgloss.Height(box))
 	}
 	v := tea.NewView(out)
 	v.AltScreen = true
@@ -104,8 +105,8 @@ func (m *Model) crumbs() []string {
 	for i, s := range m.stack {
 		out[i] = m.clean(s.title)
 	}
-	if t := m.top(); t.overlay != noOverlay {
-		out = append(out, m.clean(t.overlayItem.Title))
+	if l := m.top().list; l != nil && l.overlay != nil {
+		out = append(out, m.clean(l.overlay.about().Title))
 	}
 	return out
 }
@@ -118,23 +119,20 @@ func question(title string) string {
 	return title + "?"
 }
 
-// searchBar draws the search bar of List t and returns the column of the
+// searchBar draws the search bar of List l and returns the column of the
 // text cursor. When the text is wider than the bar, it scrolls to keep the
 // cursor in view.
-func (m *Model) searchBar(th theme, t *step, frozen bool) (string, int) {
+func (m *Model) searchBar(th theme, l *listState) (string, int) {
 	mx := m.margin()
 	prompt := fg(th.accent).Bold(true).Render("❯ ")
-	count := fg(th.muted).Render(m.count(t))
+	count := fg(th.muted).Render(m.count(l))
 	room := m.width - 2*mx - width(prompt)
 	if count != "" {
 		room -= width(count) + 2
 	}
 	room = max(1, room)
 
-	value, pos := m.input.Value(), m.input.Position()
-	if frozen {
-		value, pos = t.search, t.searchPos
-	}
+	value, pos := l.search.Value(), l.search.Position()
 	var text string
 	cx := 0
 	if value == "" {
@@ -152,17 +150,17 @@ func (m *Model) searchBar(th theme, t *step, frozen bool) (string, int) {
 	return line, mx + width(prompt) + cx
 }
 
-// count is the number of Items a List shows, against the search bar.
-func (m *Model) count(t *step) string {
+// count is the number of Items List l shows, against the search bar.
+func (m *Model) count(l *listState) string {
 	switch {
-	case len(t.items) == 0:
+	case len(l.items) == 0:
 		return ""
-	case len(t.matches) == len(t.items) && len(t.items) == 1:
+	case len(l.matches) == len(l.items) && len(l.items) == 1:
 		return "1 item"
-	case len(t.matches) == len(t.items):
-		return strconv.Itoa(len(t.items)) + " items"
+	case len(l.matches) == len(l.items):
+		return strconv.Itoa(len(l.items)) + " items"
 	}
-	return strconv.Itoa(len(t.matches)) + " of " + strconv.Itoa(len(t.items))
+	return strconv.Itoa(len(l.matches)) + " of " + strconv.Itoa(len(l.items))
 }
 
 // warnings are the startup warnings, shown on the root List only.
@@ -182,24 +180,24 @@ func (m *Model) listRows() int {
 	return max(1, m.height-listChrome-len(m.warnings()))
 }
 
-// showsPane reports whether List t has a detail pane, which needs an Item
-// with a detail and room for both.
+// showsPane reports whether step t is a List with a detail pane, which needs
+// an Item with a detail and room for both.
 func (m *Model) showsPane(t *step) bool {
-	return t.kind == listView && t.hasDetail && m.width >= minPaneWidth
+	return t.list != nil && t.list.hasDetail && m.width >= minPaneWidth
 }
 
 // paneSplit is the width of the List beside a detail pane, half the
 // window; the pane takes the rest but one column, for the rule between them.
 func (m *Model) paneSplit() int { return m.width / 2 }
 
-// splitLines draws List t on the left and the detail of the Item under its
+// splitLines draws List l on the left and the detail of the Item under its
 // cursor on the right, as Raycast's List.Item.Detail does. Accessories make
 // way for the pane.
-func (m *Model) splitLines(th theme, t *step, dimmed bool) []string {
+func (m *Model) splitLines(th theme, l *listState, dimmed bool) []string {
 	lw := m.paneSplit()
 	rows := max(0, m.height-listChrome)
-	left := fillLines(m.listLines(th, t, dimmed, lw, false), rows)
-	right := fillLines(m.paneLines(th, t, dimmed), rows)
+	left := fillLines(m.listLines(th, l, dimmed, lw, false), rows)
+	right := fillLines(m.paneLines(th, l, dimmed), rows)
 	sep := fg(th.subtle).Render("│")
 	out := make([]string, rows)
 	for i := range out {
@@ -208,22 +206,22 @@ func (m *Model) splitLines(th theme, t *step, dimmed bool) []string {
 	return out
 }
 
-// paneLines draws the detail of the Item under the cursor of List t, as
+// paneLines draws the detail of the Item under the cursor of List l, as
 // large as paneBox and cut at the bottom. For an Item with no detail, the
 // pane is blank.
-func (m *Model) paneLines(th theme, t *step, dimmed bool) []string {
-	it, ok := current(t)
+func (m *Model) paneLines(th theme, l *listState, dimmed bool) []string {
+	it, ok := current(l)
 	if !ok || it.Detail == "" {
 		return nil
 	}
 	cw, ch := m.paneBox()
 	pad := strings.Repeat(" ", m.margin())
 	out := []string{""}
-	for _, l := range m.docLines(t.docFor(it.Detail), cw, ch, th, dimmed) {
+	for _, line := range m.docLines(l.docFor(it.Detail), cw, ch, th, dimmed) {
 		if len(out) > ch {
 			break
 		}
-		out = append(out, pad+l)
+		out = append(out, pad+line)
 	}
 	return out
 }
@@ -288,10 +286,10 @@ func (m *Model) pictureLines(p *picture, cols, rows int, th theme) []string {
 	return p.draw(size, m.dark, th.color)
 }
 
-// listLines draws the warnings and the visible Items of List t, w cells
+// listLines draws the warnings and the visible Items of List l, w cells
 // wide, with or without their accessories. A List under an ActionPanel or
 // Alert is dimmed and shows no selection.
-func (m *Model) listLines(th theme, t *step, dimmed bool, w int, accessories bool) []string {
+func (m *Model) listLines(th theme, l *listState, dimmed bool, w int, accessories bool) []string {
 	mx := m.margin()
 	pad := strings.Repeat(" ", mx)
 	var out []string
@@ -302,16 +300,16 @@ func (m *Model) listLines(th theme, t *step, dimmed bool, w int, accessories boo
 		return append(out, "", lipgloss.PlaceHorizontal(w, lipgloss.Center, fg(th.muted).Render(text)))
 	}
 	switch {
-	case len(t.items) == 0:
+	case len(l.items) == 0:
 		return empty("No results")
-	case len(t.matches) == 0:
+	case len(l.matches) == 0:
 		return empty("No matches")
 	}
 	look := m.rowLook(th, dimmed)
-	end := min(len(t.matches), t.offset+m.listRows())
-	for i := t.offset; i < end; i++ {
-		mt := t.matches[i]
-		out = append(out, m.row(t.items[mt.index], mt.highlight, i == t.cursor && !dimmed, look, w, accessories))
+	end := min(len(l.matches), l.offset+m.listRows())
+	for i := l.offset; i < end; i++ {
+		mt := l.matches[i]
+		out = append(out, m.row(l.items[mt.index], mt.highlight, i == l.cursor && !dimmed, look, w, accessories))
 	}
 	return out
 }
@@ -386,24 +384,24 @@ func (m *Model) detailWidth() int {
 
 func (m *Model) detailRows() int { return max(1, m.height-detailChrome) }
 
-// detailLines is Detail t laid out at the Detail width.
-func (m *Model) detailLines(t *step) []string {
-	return m.docLines(t.doc, m.detailWidth(), m.detailRows(), newTheme(m.dark, m.profile), false)
+// detailLines is Detail d laid out at the Detail width.
+func (m *Model) detailLines(d *detailState) []string {
+	return m.docLines(d.doc, m.detailWidth(), m.detailRows(), newTheme(m.dark, m.profile), false)
 }
 
-// detailView draws the visible text of Detail t, with a scroll thumb at the
+// detailView draws the visible text of Detail d, with a scroll thumb at the
 // right edge when the text is longer than the screen.
-func (m *Model) detailView(th theme, t *step) []string {
+func (m *Model) detailView(th theme, d *detailState) []string {
 	pad := strings.Repeat(" ", m.margin())
-	body := m.detailLines(t)
+	body := m.detailLines(d)
 	rows := m.detailRows()
-	end := min(len(body), t.scroll+rows)
+	end := min(len(body), d.scroll+rows)
 	var out []string
-	for _, l := range body[min(t.scroll, end):end] {
+	for _, l := range body[min(d.scroll, end):end] {
 		out = append(out, pad+l)
 	}
 	if len(body) > rows && rows > 1 {
-		thumb := t.scroll * (rows - 1) / (len(body) - rows)
+		thumb := d.scroll * (rows - 1) / (len(body) - rows)
 		out = fillLines(out, rows)
 		out[thumb] = fit(out[thumb], m.width-1, lipgloss.NewStyle()) + fg(th.accent).Render("▐")
 	}
@@ -412,12 +410,12 @@ func (m *Model) detailView(th theme, t *step) []string {
 
 // alertDialog is the Alert: its question and the two keys, drawn on a raised
 // block, or in a border where the terminal cannot tint a background.
-func (m *Model) alertDialog(th theme, t *step) string {
-	ask := t.confirm.Title
+func (m *Model) alertDialog(th theme, t *step, a *alert) string {
+	ask := a.action.Title
 	if t.command == "" {
 		// A root Item's one action is only Open or Run, so the Alert asks
 		// with the command's title, such as "Empty Trash".
-		ask = t.overlayItem.Title
+		ask = a.item.Title
 	}
 	q := m.clean(question(ask))
 	raised := lipgloss.NewStyle()
@@ -451,10 +449,10 @@ func (m *Model) alertDialog(th theme, t *step) string {
 // take the whole width, rather than sitting at the bottom right.
 const narrowPanel = 60
 
-// actionPanel is the ActionPanel of List t: the titles of its Item's
-// actions, with the keys that run the first two straight from the List.
-func (m *Model) actionPanel(th theme, t *step) string {
-	actions := t.overlayItem.Actions
+// panelDialog draws ActionPanel p: the titles of its Item's actions, with
+// the keys that run the first two straight from the List.
+func (m *Model) panelDialog(th theme, p *actionPanel) string {
+	actions := p.item.Actions
 	keys := []string{"↵", "ctrl-↵"}
 	inner := 24
 	for i, a := range actions {
@@ -470,12 +468,12 @@ func (m *Model) actionPanel(th theme, t *step) string {
 	}
 	inner = max(1, min(inner, limit))
 
-	end := min(len(actions), t.panelOffset+maxPanelRows)
+	end := min(len(actions), p.offset+maxPanelRows)
 	var rows []string
-	for i := t.panelOffset; i < end; i++ {
+	for i := p.offset; i < end; i++ {
 		pad, title, key := lipgloss.NewStyle(), lipgloss.NewStyle(), fg(th.muted)
 		lead := " "
-		if i == t.panelCursor {
+		if i == p.cursor {
 			if th.tint {
 				pad = pad.Background(th.selBg)
 				title, key = pad.Bold(true), pad.Foreground(th.muted)
@@ -496,8 +494,8 @@ func (m *Model) actionPanel(th theme, t *step) string {
 		Render(strings.Join(rows, "\n"))
 }
 
-// overlay draws box over base with its top left corner at column x, row y.
-func overlay(base string, h int, box string, x, y int) string {
+// drawOver draws box over base with its top left corner at column x, row y.
+func drawOver(base string, h int, box string, x, y int) string {
 	lines := fillLines(strings.Split(base, "\n"), h)
 	boxLines := strings.Split(box, "\n")
 	x, y = max(0, x), max(0, y)
@@ -566,7 +564,7 @@ func (m *Model) crumbSegments(th theme, t *step) []string {
 	}
 	last := len(segs) - 1
 	segs[last] = cr[last]
-	if t.kind == detailView && t.exitCode != 0 {
+	if t.detail != nil && t.detail.exitCode != 0 {
 		segs[last] = fg(th.danger).Render("✕ " + cr[last])
 	}
 	if m.run == nil || !m.run.spinner {
@@ -607,15 +605,16 @@ func (m *Model) hints(t *step) [][2]string {
 	if len(m.stack) == 1 {
 		back[1] = "quit"
 	}
-	switch {
-	case t.kind == detailView:
+	if t.detail != nil {
 		return [][2]string{{"↑↓", "scroll"}, {"↵", "close"}, back}
-	case t.overlay == alertOverlay:
+	}
+	switch t.list.overlay.(type) {
+	case *alert:
 		return [][2]string{{"↵", "confirm"}, {"esc", "cancel"}}
-	case t.overlay == panelOverlay:
+	case *actionPanel:
 		return [][2]string{{"↵", "run"}, {"esc", "close"}}
 	}
-	it, ok := current(t)
+	it, ok := current(t.list)
 	if !ok || len(it.Actions) == 0 {
 		return [][2]string{back}
 	}

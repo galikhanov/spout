@@ -33,50 +33,32 @@ const (
 	maxPanelRows = 8
 )
 
-type viewKind int
-
-const (
-	listView viewKind = iota
-	detailView
-)
-
-// overlayKind is what a List shows over itself, about one of its Items.
-type overlayKind int
-
-const (
-	noOverlay overlayKind = iota
-	panelOverlay
-	alertOverlay
-)
-
 // step is one view on the navigation stack, with the state it is restored to
-// when the user comes back to it.
+// when the user comes back to it. It is a List or a Detail: exactly one of
+// list and detail is set.
 type step struct {
 	title string
 	// command and args produced this view, so it can be run again after a
 	// `toast` command. An empty command means the root List.
 	command string
 	args    []string
-	kind    viewKind
+	list    *listState
+	detail  *detailState
+}
 
-	items     []spout.Item
-	search    string
-	searchPos int
-	matches   []match
-	cursor    int
-	offset    int
+// listState is a List: its Items, its search and cursor, and the
+// ActionPanel or Alert open over it.
+type listState struct {
+	items   []spout.Item
+	search  textinput.Model
+	matches []match
+	cursor  int
+	offset  int
 	// picked is the Item last run from this List, found again by identity
 	// when the List re-runs.
 	picked *spout.Item
-
-	// overlay is the ActionPanel or Alert open over this List, about
-	// overlayItem. The panel has its own cursor; the Alert asks whether to
-	// run confirm, asking with its title.
-	overlay     overlayKind
-	overlayItem spout.Item
-	panelCursor int
-	panelOffset int
-	confirm     spout.Action
+	// overlay is the ActionPanel or Alert open over the List, or nil.
+	overlay overlay
 
 	// docs holds the Item details shown so far, by their text, until the
 	// List is replaced. hasDetail says whether any of its Items has one,
@@ -85,18 +67,54 @@ type step struct {
 	docs      map[string]*document
 	hasDetail bool
 	dir       string
-
-	doc      *document
-	exitCode int
-	scroll   int
 }
 
-// docFor is the document of detail, an Item's detail in List t.
-func (t *step) docFor(detail string) *document {
-	d := t.docs[detail]
+// detailState is a Detail: its document, how far it is scrolled, and the
+// status Spout exits with when Enter closes it.
+type detailState struct {
+	doc      *document
+	scroll   int
+	exitCode int
+}
+
+// overlay is what a List shows over itself, about one of its Items.
+type overlay interface{ about() spout.Item }
+
+// actionPanel is the ActionPanel of item, with its own cursor.
+type actionPanel struct {
+	item           spout.Item
+	cursor, offset int
+}
+
+// alert asks whether to run action, an action of item.
+type alert struct {
+	item   spout.Item
+	action spout.Action
+}
+
+func (p *actionPanel) about() spout.Item { return p.item }
+func (a *alert) about() spout.Item       { return a.item }
+
+// newList is a List of items, printed by the command in folder dir, with an
+// empty search.
+func newList(items []spout.Item, dir string) *listState {
+	in := textinput.New()
+	in.Prompt = ""
+	in.SetVirtualCursor(false)
+	in.Focus()
+	return &listState{
+		items: items, search: in, matches: filter(items, ""),
+		docs: map[string]*document{}, dir: dir,
+		hasDetail: slices.ContainsFunc(items, func(it spout.Item) bool { return it.Detail != "" }),
+	}
+}
+
+// docFor is the document of detail, the detail of one of l's Items.
+func (l *listState) docFor(detail string) *document {
+	d := l.docs[detail]
 	if d == nil {
-		d = newDocument(detail, false, t.dir)
-		t.docs[detail] = d
+		d = newDocument(detail, false, l.dir)
+		l.docs[detail] = d
 	}
 	return d
 }
@@ -148,7 +166,6 @@ type Executor func(ctx context.Context, name string, args []string) spout.Outcom
 type Model struct {
 	execute       Executor
 	stack         []*step
-	input         textinput.Model
 	width         int
 	height        int
 	startWarnings []string
@@ -191,15 +208,10 @@ type Model struct {
 // New returns a Model whose root List holds the root commands of reg. dir is
 // only used to explain where root commands go when there are none.
 func New(reg *spout.Registry, dir string) *Model {
-	in := textinput.New()
-	in.Prompt = ""
-	in.SetVirtualCursor(false)
-	in.Focus()
 	m := &Model{
 		execute: func(ctx context.Context, name string, args []string) spout.Outcome {
 			return spout.Execute(ctx, reg, name, args)
 		},
-		input:         in,
 		width:         80,
 		height:        24,
 		startWarnings: reg.Warnings,
@@ -213,7 +225,6 @@ func New(reg *spout.Registry, dir string) *Model {
 		exitCode: ExitBack,
 	}
 	m.stack = []*step{rootStep(reg, dir)}
-	m.enter()
 	return m
 }
 
@@ -233,11 +244,9 @@ func rootStep(reg *spout.Registry, dir string) *step {
 		if len(reg.Warnings) > 0 {
 			text += "\n\nWarnings:\n\n" + strings.Join(reg.Warnings, "\n")
 		}
-		return &step{title: "Spout", kind: detailView, exitCode: 1, doc: newDocument(text, true, "")}
+		return &step{title: "Spout", detail: &detailState{doc: newDocument(text, true, ""), exitCode: 1}}
 	}
-	s := &step{title: "Spout", kind: listView, items: items}
-	s.matches = filter(items, "")
-	return s
+	return &step{title: "Spout", list: newList(items, "")}
 }
 
 // newStep turns the outcome of running command, a List, Detail or error,
@@ -246,39 +255,16 @@ func (m *Model) newStep(title, command string, args []string, out spout.Outcome)
 	s := &step{title: title, command: command, args: args}
 	switch out.Kind {
 	case spout.ShowList:
-		s.kind = listView
-		s.items = out.Items
-		s.matches = filter(s.items, "")
-		s.docs = map[string]*document{}
-		s.dir = out.Dir
-		s.hasDetail = slices.ContainsFunc(s.items, func(it spout.Item) bool { return it.Detail != "" })
+		s.list = newList(out.Items, out.Dir)
 	case spout.ShowDetail:
-		s.kind = detailView
-		s.doc = newDocument(out.Text, false, out.Dir)
+		s.detail = &detailState{doc: newDocument(out.Text, false, out.Dir)}
 	default:
-		s.kind = detailView
-		s.doc = newDocument(out.Text, true, "")
-		s.exitCode = 1
+		s.detail = &detailState{doc: newDocument(out.Text, true, ""), exitCode: 1}
 	}
 	return s
 }
 
 func (m *Model) top() *step { return m.stack[len(m.stack)-1] }
-
-// enter loads the top view's saved search text into the search bar.
-func (m *Model) enter() {
-	t := m.top()
-	m.input.SetValue(t.search)
-	m.input.SetCursor(t.searchPos)
-	m.ensureVisible()
-}
-
-// leave saves the search bar into the top view before another view covers it.
-func (m *Model) leave() {
-	t := m.top()
-	t.search = m.input.Value()
-	t.searchPos = m.input.Position()
-}
 
 func (m *Model) Init() tea.Cmd {
 	return tea.Batch(tea.RequestBackgroundColor, tea.Raw(kittyQuery))
@@ -321,12 +307,12 @@ func (m *Model) drawsKitty() bool {
 func (m *Model) shownDocument() (*document, int, int) {
 	t := m.top()
 	switch {
-	case t.kind == detailView:
-		return t.doc, m.detailWidth(), m.detailRows()
+	case t.detail != nil:
+		return t.detail.doc, m.detailWidth(), m.detailRows()
 	case m.showsPane(t):
-		if it, ok := current(t); ok && it.Detail != "" {
+		if it, ok := current(t.list); ok && it.Detail != "" {
 			cols, rows := m.paneBox()
-			return t.docFor(it.Detail), cols, rows
+			return t.list.docFor(it.Detail), cols, rows
 		}
 	}
 	return nil, 0, 0
@@ -447,7 +433,6 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
-		m.input.SetWidth(max(1, m.width))
 		m.ensureVisible()
 		// A new window size may come with a new font size, which changes
 		// the cells an image takes.
@@ -529,32 +514,32 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	t := m.top()
-	switch {
-	case t.kind == detailView:
-		return m.detailKey(k)
-	case t.overlay == panelOverlay:
-		return m.panelKey(k)
-	case t.overlay == alertOverlay:
-		return m.alertKey(k)
+	if t.detail != nil {
+		return m.detailKey(t.detail, k)
 	}
-	return m.listKey(msg)
+	switch o := t.list.overlay.(type) {
+	case *actionPanel:
+		return m.panelKey(t.list, o, k)
+	case *alert:
+		return m.alertKey(t.list, o, k)
+	}
+	return m.listKey(t.list, msg)
 }
 
-// current is the Item under the cursor of List t.
-func current(t *step) (spout.Item, bool) {
-	if len(t.matches) == 0 {
+// current is the Item under the cursor of List l.
+func current(l *listState) (spout.Item, bool) {
+	if len(l.matches) == 0 {
 		return spout.Item{}, false
 	}
-	return t.items[t.matches[t.cursor].index], true
+	return l.items[l.matches[l.cursor].index], true
 }
 
-func (m *Model) listKey(msg tea.KeyPressMsg) tea.Cmd {
-	t := m.top()
+func (m *Model) listKey(l *listState, msg tea.KeyPressMsg) tea.Cmd {
 	switch msg.String() {
 	case "esc":
 		return m.pop()
 	case "enter", "ctrl+enter":
-		it, ok := current(t)
+		it, ok := current(l)
 		n := 0
 		if msg.String() == "ctrl+enter" {
 			n = 1
@@ -562,15 +547,11 @@ func (m *Model) listKey(msg tea.KeyPressMsg) tea.Cmd {
 		if !ok || n >= len(it.Actions) {
 			return nil
 		}
-		return m.runAction(it, it.Actions[n])
+		return m.runAction(l, it, it.Actions[n])
 	case "ctrl+k":
-		it, ok := current(t)
-		if !ok || len(it.Actions) == 0 {
-			return nil
+		if it, ok := current(l); ok && len(it.Actions) > 0 {
+			l.overlay = &actionPanel{item: it}
 		}
-		m.leave()
-		t.overlay, t.overlayItem = panelOverlay, it
-		t.panelCursor, t.panelOffset = 0, 0
 	case "up", "ctrl+p":
 		m.moveCursor(-1)
 	case "down", "ctrl+n", "ctrl+j":
@@ -580,27 +561,24 @@ func (m *Model) listKey(msg tea.KeyPressMsg) tea.Cmd {
 	case "pgdown":
 		m.moveCursor(m.listRows())
 	default:
-		before := m.input.Value()
+		before := l.search.Value()
 		var cmd tea.Cmd
-		m.input, cmd = m.input.Update(msg)
-		if m.input.Value() != before {
-			t.search = m.input.Value()
-			t.matches = filter(t.items, t.search)
-			t.cursor, t.offset = 0, 0
+		l.search, cmd = l.search.Update(msg)
+		if l.search.Value() != before {
+			l.matches = filter(l.items, l.search.Value())
+			l.cursor, l.offset = 0, 0
 		}
-		t.searchPos = m.input.Position()
 		return cmd
 	}
 	return nil
 }
 
-func (m *Model) detailKey(k string) tea.Cmd {
-	t := m.top()
+func (m *Model) detailKey(d *detailState, k string) tea.Cmd {
 	switch k {
 	case "esc":
 		return m.pop()
 	case "enter":
-		m.exitCode = t.exitCode
+		m.exitCode = d.exitCode
 		return tea.Quit
 	case "up":
 		m.scrollDetail(-1)
@@ -614,47 +592,43 @@ func (m *Model) detailKey(k string) tea.Cmd {
 	return nil
 }
 
-func (m *Model) panelKey(k string) tea.Cmd {
-	t := m.top()
-	actions := t.overlayItem.Actions
+func (m *Model) panelKey(l *listState, p *actionPanel, k string) tea.Cmd {
+	actions := p.item.Actions
 	switch k {
 	case "esc", "ctrl+k":
-		t.overlay = noOverlay
+		l.overlay = nil
 	case "enter", "ctrl+enter":
-		return m.runAction(t.overlayItem, actions[t.panelCursor])
+		return m.runAction(l, p.item, actions[p.cursor])
 	case "up", "ctrl+p":
-		t.panelCursor = max(t.panelCursor-1, 0)
+		p.cursor = max(p.cursor-1, 0)
 	case "down", "ctrl+n":
-		t.panelCursor = min(t.panelCursor+1, len(actions)-1)
+		p.cursor = min(p.cursor+1, len(actions)-1)
 	}
 	rows := min(len(actions), maxPanelRows)
-	t.panelOffset = min(t.panelOffset, t.panelCursor)
-	t.panelOffset = max(t.panelOffset, t.panelCursor-rows+1)
+	p.offset = min(p.offset, p.cursor)
+	p.offset = max(p.offset, p.cursor-rows+1)
 	return nil
 }
 
-func (m *Model) alertKey(k string) tea.Cmd {
-	t := m.top()
+func (m *Model) alertKey(l *listState, a *alert, k string) tea.Cmd {
 	switch k {
 	case "esc":
-		t.overlay = noOverlay
+		l.overlay = nil
 	case "enter":
-		return m.runAction(t.overlayItem, t.confirm)
+		return m.runAction(l, a.item, a.action)
 	}
 	return nil
 }
 
-// runAction runs action a of Item it, picked from the top List. An action
-// that asks first opens an Alert, unless the Alert is what asks.
-func (m *Model) runAction(it spout.Item, a spout.Action) tea.Cmd {
-	t := m.top()
-	if a.Confirm && t.overlay != alertOverlay {
-		m.leave()
-		t.overlay, t.overlayItem, t.confirm = alertOverlay, it, a
+// runAction runs action a of Item it, picked from List l, the top one. An
+// action that asks first opens an Alert, unless the Alert is what asks.
+func (m *Model) runAction(l *listState, it spout.Item, a spout.Action) tea.Cmd {
+	if _, asking := l.overlay.(*alert); a.Confirm && !asking {
+		l.overlay = &alert{item: it, action: a}
 		return nil
 	}
-	t.overlay = noOverlay
-	t.picked = &it
+	l.overlay = nil
+	l.picked = &it
 	return m.start(&running{kind: pushRun, name: a.Command, picked: it}, a.Command, a.Args)
 }
 
@@ -664,7 +638,8 @@ func (m *Model) pop() tea.Cmd {
 		return tea.Quit
 	}
 	m.stack = m.stack[:len(m.stack)-1]
-	m.enter()
+	// The window may have changed size while the List was covered.
+	m.ensureVisible()
 	return nil
 }
 
@@ -705,16 +680,13 @@ func (m *Model) finish(r *running, out spout.Outcome) tea.Cmd {
 		return tea.Quit
 	case spout.ShowToast:
 		// The action ran from the top List, which stays and runs again.
-		m.enter()
 		t := m.top()
 		if t.command == "" {
 			return m.showToast(out.Text)
 		}
 		return m.start(&running{kind: rerunRun, name: t.command, message: out.Text}, t.command, t.args)
 	}
-	m.leave()
 	m.stack = append(m.stack, m.newStep(r.picked.Title, r.name, r.args, out))
-	m.enter()
 	return nil
 }
 
@@ -723,21 +695,22 @@ func (m *Model) finish(r *running, out spout.Outcome) tea.Cmd {
 func (m *Model) replaceTop(out spout.Outcome) {
 	old := m.top()
 	s := m.newStep(old.title, old.command, old.args, out)
-	if s.kind == listView && old.kind == listView {
-		s.search, s.searchPos = old.search, old.searchPos
-		s.matches = filter(s.items, s.search)
-		s.cursor, s.offset = min(old.cursor, max(0, len(s.matches)-1)), old.offset
-		if old.picked != nil {
-			for i, mt := range s.matches {
-				if s.items[mt.index].SameAs(*old.picked) {
-					s.cursor = i
+	if s.list != nil && old.list != nil {
+		l, o := s.list, old.list
+		l.search = o.search
+		l.matches = filter(l.items, l.search.Value())
+		l.cursor, l.offset = min(o.cursor, max(0, len(l.matches)-1)), o.offset
+		if o.picked != nil {
+			for i, mt := range l.matches {
+				if l.items[mt.index].SameAs(*o.picked) {
+					l.cursor = i
 					break
 				}
 			}
 		}
 	}
 	m.stack[len(m.stack)-1] = s
-	m.enter()
+	m.ensureVisible()
 }
 
 func (m *Model) showToast(text string) tea.Cmd {
@@ -750,32 +723,32 @@ func (m *Model) showToast(text string) tea.Cmd {
 }
 
 func (m *Model) moveCursor(delta int) {
-	t := m.top()
-	if len(t.matches) == 0 {
+	l := m.top().list
+	if len(l.matches) == 0 {
 		return
 	}
-	t.cursor = min(max(t.cursor+delta, 0), len(t.matches)-1)
+	l.cursor = min(max(l.cursor+delta, 0), len(l.matches)-1)
 	m.ensureVisible()
 }
 
 // ensureVisible scrolls the top List so its cursor is on screen.
 func (m *Model) ensureVisible() {
-	t := m.top()
-	if t.kind != listView {
+	l := m.top().list
+	if l == nil {
 		return
 	}
 	rows := m.listRows()
-	if t.cursor < t.offset {
-		t.offset = t.cursor
+	if l.cursor < l.offset {
+		l.offset = l.cursor
 	}
-	if t.cursor >= t.offset+rows {
-		t.offset = t.cursor - rows + 1
+	if l.cursor >= l.offset+rows {
+		l.offset = l.cursor - rows + 1
 	}
-	t.offset = max(0, min(t.offset, len(t.matches)-rows))
+	l.offset = max(0, min(l.offset, len(l.matches)-rows))
 }
 
 func (m *Model) scrollDetail(delta int) {
-	t := m.top()
-	lines := len(m.detailLines(t))
-	t.scroll = max(0, min(t.scroll+delta, lines-m.detailRows()))
+	d := m.top().detail
+	lines := len(m.detailLines(d))
+	d.scroll = max(0, min(d.scroll+delta, lines-m.detailRows()))
 }

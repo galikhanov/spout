@@ -170,14 +170,20 @@ func (h *harness) typeText(s string) {
 
 // selected is the title of the Item under the cursor of the top List.
 func (h *harness) selected() string {
-	t := h.m.top()
-	if len(t.matches) == 0 {
-		return ""
-	}
-	return t.items[t.matches[t.cursor].index].Title
+	it, _ := current(h.m.top().list)
+	return it.Title
 }
 
+// search is the search text of the top List.
+func (h *harness) search() string { return h.m.top().list.search.Value() }
+
 func (h *harness) breadcrumb() string { return h.m.breadcrumb() }
+
+// asking reports whether an Alert is open over the top List.
+func asking(h *harness) bool {
+	_, ok := h.m.top().list.overlay.(*alert)
+	return ok
+}
 
 func list(items ...spout.Item) spout.Outcome {
 	return spout.Outcome{Kind: spout.ShowList, Items: items}
@@ -237,12 +243,12 @@ func TestPopRestoresSearchAndCursor(t *testing.T) {
 	if got := h.breadcrumb(); got != "Spout › o/list › "+before {
 		t.Fatalf("breadcrumb = %q", got)
 	}
-	if h.m.input.Value() != "" {
-		t.Errorf("a pushed List starts with empty search text, got %q", h.m.input.Value())
+	if h.search() != "" {
+		t.Errorf("a pushed List starts with empty search text, got %q", h.search())
 	}
 	h.press("esc")
-	if h.m.input.Value() != "t" || h.selected() != before {
-		t.Errorf("after pop: search %q, selected %q; want %q, %q", h.m.input.Value(), h.selected(), "t", before)
+	if h.search() != "t" || h.selected() != before {
+		t.Errorf("after pop: search %q, selected %q; want %q, %q", h.search(), h.selected(), "t", before)
 	}
 }
 
@@ -283,8 +289,8 @@ func TestReturnFollowsItemThatMoved(t *testing.T) {
 	})
 	h.press("enter")
 	h.press("down", "down", "enter")
-	if h.selected() != "c" || h.m.top().cursor != 1 {
-		t.Errorf("selected %q at %d; the cursor should follow c to position 1", h.selected(), h.m.top().cursor)
+	if h.selected() != "c" || h.m.top().list.cursor != 1 {
+		t.Errorf("selected %q at %d; the cursor should follow c to position 1", h.selected(), h.m.top().list.cursor)
 	}
 }
 
@@ -296,40 +302,40 @@ func TestActionPanel(t *testing.T) {
 	h.press("down")
 	item := h.selected()
 	h.press("ctrl+k")
-	top := h.m.top()
-	if top.overlay != panelOverlay || top.overlayItem.Title != item {
-		t.Fatalf("Ctrl-K opens the ActionPanel of %s: %#v", item, top)
+	top := h.m.top().list
+	if p, ok := top.overlay.(*actionPanel); !ok || p.item.Title != item {
+		t.Fatalf("Ctrl-K opens the ActionPanel of %s: %#v", item, top.overlay)
 	}
 	if got := h.breadcrumb(); got != "Spout › o/procs › "+item {
 		t.Errorf("breadcrumb = %q", got)
 	}
 	h.typeText("x")
-	if h.m.input.Value() != "a" {
+	if h.search() != "a" {
 		t.Error("typing does not reach the List's search while the panel is open")
 	}
 	h.press("esc")
-	if top.overlay != noOverlay || h.m.input.Value() != "a" || h.selected() != item {
+	if top.overlay != nil || h.search() != "a" || h.selected() != item {
 		t.Errorf("Esc closes the panel and keeps the List as it was")
 	}
 	h.press("ctrl+k", "ctrl+k")
-	if top.overlay != noOverlay {
+	if top.overlay != nil {
 		t.Error("Ctrl-K closes the panel again")
 	}
 
 	h.press("ctrl+k", "down", "down", "down", "enter") // Info, the last action
-	if h.m.top().kind != detailView || h.m.top().doc.src != "about "+item {
+	if d := h.m.top().detail; d == nil || d.doc.src != "about "+item {
 		t.Fatalf("the panel runs the action under its cursor: %#v", h.m.top())
 	}
 	if got := h.breadcrumb(); got != "Spout › o/procs › "+item {
 		t.Errorf("breadcrumb = %q", got)
 	}
 	h.press("esc")
-	if h.m.top().overlay != noOverlay || h.selected() != item {
+	if h.m.top().list.overlay != nil || h.selected() != item {
 		t.Error("coming back shows the List without the panel")
 	}
 
 	h.press("ctrl+k", "enter")
-	if alive[item] || h.m.top().overlay != noOverlay || h.m.toast != "Quit "+item {
+	if alive[item] || h.m.top().list.overlay != nil || h.m.toast != "Quit "+item {
 		t.Errorf("the primary action from the panel returns to the List: alive %v, toast %q", alive[item], h.m.toast)
 	}
 }
@@ -338,22 +344,22 @@ func TestConfirm(t *testing.T) {
 	alive := allAlive()
 	h := newHarness(t, processes(alive))
 	h.press("enter", "ctrl+k", "down", "enter") // Force quit alpha from the panel
-	if h.m.top().overlay != alertOverlay || !strings.Contains(h.m.View().Content, "Force quit alpha?") {
+	if !asking(h) || !strings.Contains(h.m.View().Content, "Force quit alpha?") {
 		t.Fatalf("want an Alert asking to force quit alpha:\n%s", h.m.View().Content)
 	}
 	h.press("esc")
-	if h.m.top().overlay != noOverlay || !alive["alpha"] {
+	if h.m.top().list.overlay != nil || !alive["alpha"] {
 		t.Fatal("Esc cancels the Alert and goes back to the List")
 	}
 	h.press("ctrl+enter")
-	if h.m.top().overlay != alertOverlay {
+	if !asking(h) {
 		t.Fatal("Ctrl-Enter runs the second action, which asks first")
 	}
 	h.press("enter")
 	if alive["alpha"] {
 		t.Fatal("confirming runs the action")
 	}
-	if got := h.breadcrumb(); got != "Spout › o/procs" || h.m.top().overlay != noOverlay {
+	if got := h.breadcrumb(); got != "Spout › o/procs" || h.m.top().list.overlay != nil {
 		t.Errorf("return lands on the List, breadcrumb = %q", got)
 	}
 	if h.selected() != "beta" {
@@ -370,11 +376,11 @@ func TestConfirmRoot(t *testing.T) {
 		}},
 	})
 	h.press("enter")
-	if h.m.top().overlay != alertOverlay || !strings.Contains(h.m.View().Content, "Empty Trash?") {
+	if !asking(h) || !strings.Contains(h.m.View().Content, "Empty Trash?") {
 		t.Fatalf("a --confirm root command asks first, with its title:\n%s", h.m.View().Content)
 	}
 	h.press("esc")
-	if emptied || h.m.top().overlay != noOverlay || h.quit {
+	if emptied || h.m.top().list.overlay != nil || h.quit {
 		t.Fatal("Esc cancels and stays on the root List")
 	}
 	h.press("enter", "enter")
@@ -400,7 +406,7 @@ func TestItemWithoutActions(t *testing.T) {
 		"o/list": {root: true, run: func([]string) spout.Outcome { return list(item("just shown", nil)) }},
 	})
 	h.press("enter", "enter", "ctrl+enter", "ctrl+k")
-	if h.m.run != nil || h.breadcrumb() != "Spout › o/list" || h.m.top().overlay != noOverlay {
+	if h.m.run != nil || h.breadcrumb() != "Spout › o/list" || h.m.top().list.overlay != nil {
 		t.Errorf("an Item without actions does nothing, breadcrumb = %q", h.breadcrumb())
 	}
 	if hints := h.m.hints(h.m.top()); len(hints) != 1 || hints[0][0] != "esc" {
@@ -421,7 +427,7 @@ func TestEscStopsRunningCommand(t *testing.T) {
 		t.Error("the spinner should show once the delay has passed")
 	}
 	h.press("down")
-	if h.m.top().cursor != 0 {
+	if h.m.top().list.cursor != 0 {
 		t.Error("keys other than Esc are ignored while a command runs")
 	}
 	h.press("esc")
@@ -501,16 +507,16 @@ func TestDetail(t *testing.T) {
 		}},
 	})
 	h.press("enter", "enter")
-	if h.m.top().kind != detailView {
+	if h.m.top().detail == nil {
 		t.Fatal("want a Detail")
 	}
 	h.press("up")
-	if h.m.top().scroll != 0 {
+	if h.m.top().detail.scroll != 0 {
 		t.Error("scroll should stop at the top")
 	}
 	h.press("space", "pgdown", "pgdown", "pgdown")
-	if want := len(h.m.detailLines(h.m.top())) - h.m.detailRows(); h.m.top().scroll != want {
-		t.Errorf("scroll = %d, want the bottom, %d", h.m.top().scroll, want)
+	if want := len(h.m.detailLines(h.m.top().detail)) - h.m.detailRows(); h.m.top().detail.scroll != want {
+		t.Errorf("scroll = %d, want the bottom, %d", h.m.top().detail.scroll, want)
 	}
 	h.press("esc", "down", "enter")
 	h.press("enter")
@@ -523,7 +529,7 @@ func TestNoMatches(t *testing.T) {
 	h := newHarness(t, processes(allAlive()))
 	h.press("enter")
 	h.typeText("zzz")
-	if len(h.m.top().matches) != 0 {
+	if len(h.m.top().list.matches) != 0 {
 		t.Fatal("nothing should match")
 	}
 	h.press("enter")
@@ -534,8 +540,8 @@ func TestNoMatches(t *testing.T) {
 		t.Error("the EmptyView should say No matches")
 	}
 	h.press("ctrl+u")
-	if len(h.m.top().matches) != 4 {
-		t.Errorf("clearing the search shows every Item, got %d", len(h.m.top().matches))
+	if len(h.m.top().list.matches) != 4 {
+		t.Errorf("clearing the search shows every Item, got %d", len(h.m.top().list.matches))
 	}
 }
 
@@ -555,12 +561,12 @@ func TestNoResults(t *testing.T) {
 
 func TestNoRootCommands(t *testing.T) {
 	h := newHarness(t, map[string]fakeCommand{})
-	if h.m.top().kind != detailView || !strings.Contains(h.m.top().doc.src, "/commands") {
+	if h.m.top().detail == nil || !strings.Contains(h.m.top().detail.doc.src, "/commands") {
 		t.Errorf("root = %#v", h.m.top())
 	}
 
 	reg := &spout.Registry{Commands: map[string]*spout.Command{}, Warnings: []string{"o/x: @spout.root \"x: unclosed quote, ignored"}}
-	if src := New(reg, "/commands").top().doc.src; !strings.Contains(src, "unclosed quote") {
+	if src := New(reg, "/commands").top().detail.doc.src; !strings.Contains(src, "unclosed quote") {
 		t.Errorf("the warnings explain why there are no root commands:\n%s", src)
 	}
 }

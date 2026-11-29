@@ -14,18 +14,17 @@ import (
 
 func TestExecute(t *testing.T) {
 	dir := t.TempDir()
-	writeScript(t, dir, "t/items/main.sh", "# @spout.item note title subtitle\n# @spout.action note Show spout/detail {1}\n"+
+	writeScript(t, dir, "t/items/main.sh", "# @spout.item note title subtitle word\n# @spout.action note Show spout/detail {word}\n"+
 		`printf 'note\tHello %s\tsub\tworld\n' "$1"`+"\n")
 	writeScript(t, dir, "t/undeclared/main.sh", "# @spout.item note title\n# @spout.action note Show spout/detail\n"+
 		`printf 'note\ta\nother\tb\nother\tc\n'`+"\n")
 	writeScript(t, dir, "t/short/main.sh", "# @spout.item note title subtitle\n# @spout.action note Show spout/detail\n"+`printf 'note\ta\n'`+"\n")
-	writeScript(t, dir, "t/few-args/main.sh", "# @spout.item note title\n# @spout.action note Show spout/detail {2}\n"+`printf 'note\ta\tx\n'`+"\n")
 	writeScript(t, dir, "t/empty/main.sh", "# @spout.item note title\n# @spout.action note Show spout/detail\n")
 	writeScript(t, dir, "t/noisy/main.sh", "# @spout.item note title\n# @spout.action note Show spout/detail\necho 'Switched to branch main'\n")
 	writeScript(t, dir, "t/readme/main.sh", "# @spout.output detail\nprintf 'About %s\\n\\n' \"$1\"\n")
 	writeScript(t, dir, "t/image/main.sh", "# @spout.output detail\ncat \"$1\"\n")
 	writeScript(t, dir, "t/detailed/main.sh", "# @spout.item note title detail\n# @spout.action note Show spout/detail {detail}\n"+
-		`printf 'note\ta\t# One\\n\\n![](<two.png>)\tx\n'`+"\n")
+		`printf 'note\ta\t# One\\n\\n![](<two.png>)\n'`+"\n")
 	writeScript(t, dir, "t/broken/main.sh", "echo oops >&2; exit 3\n")
 	writeScript(t, dir, "t/done/main.sh", "# @spout.output toast\necho '  Killed it  '\n")
 	writeScript(t, dir, "t/quiet/main.sh", "# @spout.output hud\n")
@@ -50,10 +49,6 @@ func TestExecute(t *testing.T) {
 
 	if out := Execute(ctx, reg, "t/short", nil); out.Kind != ShowDetail || !strings.Contains(out.Text, "# @spout.item note title subtitle") {
 		t.Errorf("short line: %#v", out)
-	}
-
-	if out := Execute(ctx, reg, "t/few-args", nil); out.Kind != ShowDetail || !strings.Contains(out.Text, "its actions use 2 argument(s)") {
-		t.Errorf("a line needs the arguments its actions use: %#v", out)
 	}
 
 	if out := Execute(ctx, reg, "t/empty", nil); out.Kind != ShowList || len(out.Items) != 0 {

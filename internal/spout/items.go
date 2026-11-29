@@ -9,7 +9,8 @@ import (
 )
 
 // Item is one line of command output: its kind, the fields to show and
-// match, its hidden arguments, and the actions it offers, filled in.
+// match, the values of its argument columns, and the actions it offers,
+// filled in.
 type Item struct {
 	Kind        string
 	Title       string
@@ -18,7 +19,8 @@ type Item struct {
 	Accessories string
 	// Detail is Markdown that describes the Item in the pane next to its
 	// List. Unlike the other fields it keeps its line breaks.
-	Detail  string
+	Detail string
+	// Args are the values of the Item's argument columns, in column order.
 	Args    []string
 	Actions []Action
 }
@@ -38,23 +40,8 @@ func (it Item) SameAs(o Item) bool {
 	return it.Kind == o.Kind && slices.Equal(it.Args, o.Args)
 }
 
-func (it Item) field(name string) string {
-	switch name {
-	case FieldTitle:
-		return it.Title
-	case FieldSubtitle:
-		return it.Subtitle
-	case FieldKeywords:
-		return it.Keywords
-	case FieldAccessories:
-		return it.Accessories
-	case FieldDetail:
-		return it.Detail
-	}
-	return ""
-}
-
-// Fields an @spout.item declaration may list.
+// Fields are the columns Spout shows and matches. Any other column an
+// @spout.item declaration names is an argument column, which only actions use.
 const (
 	FieldTitle       = "title"
 	FieldSubtitle    = "subtitle"
@@ -65,6 +52,8 @@ const (
 
 var knownFields = []string{FieldTitle, FieldSubtitle, FieldKeywords, FieldAccessories, FieldDetail}
 
+func isField(name string) bool { return slices.Contains(knownFields, name) }
+
 // maxDetailBytes bounds an Item's detail. The pane does not scroll, so a
 // longer text belongs in a Detail an action opens; the limit keeps a List of
 // thousands of Items cheap to hold.
@@ -73,26 +62,18 @@ const maxDetailBytes = 8 << 10
 // ItemSpec is one kind of Item a producer prints: its @spout.item declaration
 // and the @spout.action declarations of that kind.
 type ItemSpec struct {
-	Kind    string
-	Fields  []string
+	Kind string
+	// Columns name the columns that follow the kind on each line, in order.
+	Columns []string
 	Actions []ActionSpec
 }
 
 // String formats the declaration the way it is written in a header.
 func (s ItemSpec) String() string {
-	return strings.Join(append([]string{s.Kind}, s.Fields...), " ")
+	return strings.Join(append([]string{s.Kind}, s.Columns...), " ")
 }
 
-// minArgs is how many arguments an Item of this kind needs for its actions.
-func (s ItemSpec) minArgs() int {
-	n := 0
-	for _, a := range s.Actions {
-		n = max(n, a.maxArg())
-	}
-	return n
-}
-
-func (s ItemSpec) declares(field string) bool { return slices.Contains(s.Fields, field) }
+func (s ItemSpec) declares(column string) bool { return slices.Contains(s.Columns, column) }
 
 // ActionSpec is one @spout.action declaration, with its title and arguments
 // still templates.
@@ -103,23 +84,22 @@ type ActionSpec struct {
 	Confirm bool
 }
 
-func (a ActionSpec) maxArg() int {
-	n := a.Title.maxArg()
+// columns are the names of the columns the action's templates use.
+func (a ActionSpec) columns() []string {
+	out := a.Title.columns()
 	for _, t := range a.Args {
-		n = max(n, t.maxArg())
+		out = append(out, t.columns()...)
 	}
-	return n
+	return out
 }
 
-// fill turns the declaration into the action of Item it.
-func (a ActionSpec) fill(it Item) Action {
-	act := Action{Title: plainField(a.Title.render(it)), Command: a.Command, Confirm: a.Confirm}
+// fill turns the declaration into the action of an Item of kind spec whose
+// columns hold values.
+func (a ActionSpec) fill(spec ItemSpec, values []string) Action {
+	value := func(column string) string { return values[slices.Index(spec.Columns, column)] }
+	act := Action{Title: plainField(a.Title.render(value)), Command: a.Command, Confirm: a.Confirm}
 	for _, t := range a.Args {
-		if t.allArgs {
-			act.Args = append(act.Args, it.Args...)
-			continue
-		}
-		act.Args = append(act.Args, t.render(it))
+		act.Args = append(act.Args, t.render(value))
 	}
 	return act
 }
@@ -160,38 +140,39 @@ func parseLine(line string, specs []ItemSpec) (it Item, undeclared string, ok bo
 		return Item{}, kind, false
 	}
 	spec := specs[i]
-	if len(cols) < 1+len(spec.Fields) {
+	if len(cols)-1 != len(spec.Columns) {
 		return Item{}, "", false
 	}
 	it.Kind = kind
-	for j, f := range spec.Fields {
-		if f == FieldDetail {
-			it.Detail = detailField(decode(cols[1+j]))
-			continue
-		}
-		v := plainField(decode(cols[1+j]))
-		switch f {
+	values := make([]string, len(spec.Columns))
+	for j, name := range spec.Columns {
+		v := decode(cols[1+j])
+		switch name {
 		case FieldTitle:
+			v = plainField(v)
 			it.Title = v
 		case FieldSubtitle:
+			v = plainField(v)
 			it.Subtitle = v
 		case FieldKeywords:
+			v = plainField(v)
 			it.Keywords = v
 		case FieldAccessories:
+			v = plainField(v)
 			it.Accessories = v
+		case FieldDetail:
+			v = detailField(v)
+			it.Detail = v
+		default:
+			it.Args = append(it.Args, v)
 		}
+		values[j] = v
 	}
 	if it.Title == "" {
 		return Item{}, "", false
 	}
-	for _, a := range cols[1+len(spec.Fields):] {
-		it.Args = append(it.Args, decode(a))
-	}
-	if len(it.Args) < spec.minArgs() {
-		return Item{}, "", false
-	}
 	for _, a := range spec.Actions {
-		it.Actions = append(it.Actions, a.fill(it))
+		it.Actions = append(it.Actions, a.fill(spec, values))
 	}
 	return it, "", true
 }

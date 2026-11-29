@@ -26,13 +26,13 @@ func action(t *testing.T, title, command string, args ...string) ActionSpec {
 
 func TestParseLine(t *testing.T) {
 	specs := []ItemSpec{
-		{Kind: "app", Fields: []string{"title"}, Actions: []ActionSpec{action(t, "Open", "spout/open", "{1}")}},
-		{Kind: "proc", Fields: []string{"title", "subtitle", "keywords", "accessories"}, Actions: []ActionSpec{
-			action(t, "Quit {title}", "o/kill", "{1}", "TERM"),
-			action(t, "Copy {subtitle}", "spout/copy-to-clipboard", "{@}"),
+		{Kind: "app", Columns: []string{"title", "path"}, Actions: []ActionSpec{action(t, "Open", "spout/open", "{path}")}},
+		{Kind: "proc", Columns: []string{"title", "subtitle", "keywords", "accessories", "pid", "name"}, Actions: []ActionSpec{
+			action(t, "Quit {title}", "o/kill", "{pid}", "TERM"),
+			action(t, "Copy {subtitle}", "spout/copy-to-clipboard", "{name}"),
 		}},
-		{Kind: "note", Fields: []string{"title"}, Actions: []ActionSpec{action(t, "Show", "spout/detail", "{title}")}},
-		{Kind: "doc", Fields: []string{"title", "detail"}, Actions: []ActionSpec{action(t, "Show", "spout/detail", "{detail}")}},
+		{Kind: "note", Columns: []string{"text", "title"}, Actions: []ActionSpec{action(t, "Show", "spout/detail", "{text}", "{title}")}},
+		{Kind: "doc", Columns: []string{"title", "detail"}, Actions: []ActionSpec{action(t, "Show", "spout/detail", "{detail}")}},
 	}
 	// A two-byte rune straddles the limit, so the cut falls before it.
 	long := strings.Repeat("é", maxDetailBytes)
@@ -49,18 +49,18 @@ func TestParseLine(t *testing.T) {
 		{"proc\tsleep\tpid 1\t1\t0% CPU\t1\tsleep", Item{Kind: "proc", Title: "sleep", Subtitle: "pid 1", Keywords: "1", Accessories: "0% CPU",
 			Args: []string{"1", "sleep"}, Actions: []Action{
 				{Title: "Quit sleep", Command: "o/kill", Args: []string{"1", "TERM"}},
-				{Title: "Copy pid 1", Command: "spout/copy-to-clipboard", Args: []string{"1", "sleep"}},
+				{Title: "Copy pid 1", Command: "spout/copy-to-clipboard", Args: []string{"sleep"}},
 			}}, "", true},
-		{"note\tmsg\tline one\\nline two\\ttab\\\\n", Item{Kind: "note", Title: "msg", Args: []string{"line one\nline two\ttab\\n"},
-			Actions: []Action{{Title: "Show", Command: "spout/detail", Args: []string{"msg"}}}}, "", true},
-		{"note\t\x1b[2mdim\x1b[0m two\\nlines", Item{Kind: "note", Title: "dim two lines",
-			Actions: []Action{{Title: "Show", Command: "spout/detail", Args: []string{"dim two lines"}}}}, "", true},
+		{"note\tline one\\nline two\\ttab\\\\n\tmsg", Item{Kind: "note", Title: "msg", Args: []string{"line one\nline two\ttab\\n"},
+			Actions: []Action{{Title: "Show", Command: "spout/detail", Args: []string{"line one\nline two\ttab\\n", "msg"}}}}, "", true},
+		{"note\t\t\x1b[2mdim\x1b[0m two\\nlines", Item{Kind: "note", Title: "dim two lines", Args: []string{""},
+			Actions: []Action{{Title: "Show", Command: "spout/detail", Args: []string{"", "dim two lines"}}}}, "", true},
 		{"doc\tREADME\t# Title\r\\n\\n\x1b[1mbold\x1b[0m\\tcell  ", Item{Kind: "doc", Title: "README", Detail: "# Title\n\nbold\tcell",
 			Actions: []Action{{Title: "Show", Command: "spout/detail", Args: []string{"# Title\n\nbold\tcell"}}}}, "", true},
 		{"doc\tlong\t" + long, Item{Kind: "doc", Title: "long", Detail: cut,
 			Actions: []Action{{Title: "Show", Command: "spout/detail", Args: []string{cut}}}}, "", true},
-		{"proc\tsleep\t\t\t", Item{}, "", false}, // every field, but no argument for Quit's {1}
-		{"proc\tsleep\tpid 1\t1\t0%", Item{}, "", false},
+		{"proc\tsleep\tpid 1\t1\t0%\t1", Item{}, "", false},                 // one column short
+		{"app\tSafari\t/Applications/Safari.app\textra", Item{}, "", false}, // one column too many
 		{"app\tSafari", Item{}, "", false},
 		{"app\t\t/x", Item{}, "", false},
 		{"other\tx", Item{}, "other", false},
@@ -76,8 +76,8 @@ func TestParseLine(t *testing.T) {
 }
 
 func TestParseOutput(t *testing.T) {
-	specs := []ItemSpec{{Kind: "a", Fields: []string{"title"}, Actions: []ActionSpec{action(t, "Show", "spout/detail")}}}
-	items, invalid, undeclared := parseOutput("a\tA\r\n\n  \na\tB\tx\nb\tB\nb\tC\nSwitched to branch main\n", specs)
+	specs := []ItemSpec{{Kind: "a", Columns: []string{"title", "x"}, Actions: []ActionSpec{action(t, "Show", "spout/detail", "{x}")}}}
+	items, invalid, undeclared := parseOutput("a\tA\t\r\n\n  \na\tB\tx\nb\tB\nb\tC\nSwitched to branch main\n", specs)
 	if len(items) != 2 || items[0].Kind != "a" || items[1].Args[0] != "x" {
 		t.Errorf("items = %#v", items)
 	}

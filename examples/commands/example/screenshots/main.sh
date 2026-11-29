@@ -1,14 +1,13 @@
 #!/bin/sh
 # @spout.root "Search Screenshots"
-# @spout.item screenshot title subtitle accessories detail
-# @spout.action screenshot "Copy image" spout/copy-file-to-clipboard {1}
-# @spout.action screenshot "Copy path" spout/copy-to-clipboard {1}
-# @spout.action screenshot "Show in Finder" spout/reveal {1}
-# @spout.action screenshot "Open {title}" spout/open {1}
-# @spout.action screenshot --confirm "Move to Trash" example/screenshot-trash {1} {title}
+# @spout.item screenshot title subtitle accessories detail path
+# @spout.action screenshot "Copy image" spout/copy-file-to-clipboard {path}
+# @spout.action screenshot "Copy path" spout/copy-to-clipboard {path}
+# @spout.action screenshot "Show in Finder" spout/reveal {path}
+# @spout.action screenshot "Open {title}" spout/open {path}
+# @spout.action screenshot --confirm "Move to Trash" example/screenshot-trash {path} {title}
 # Screenshots found by Spotlight, newest first. The subtitle is the folder,
-# the accessory the file size and the detail the screenshot itself. Arguments
-# of each Item: path.
+# the accessory the file size and the detail the screenshot itself.
 mdfind -0 "kMDItemIsScreenCapture == 1" |
   xargs -0 stat -f '%m%t%z%t%N' 2>/dev/null |
   sort -t "$(printf '\t')" -k1,1nr |

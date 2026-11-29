@@ -34,11 +34,11 @@ func writeScript(t *testing.T, dir, rel, body string) {
 func TestDiscover(t *testing.T) {
 	dir := t.TempDir()
 	writeScript(t, dir, "jane/apps/main.sh", "# @spout.root Applications\n"+
-		"# @spout.action app \"Open {title}\" spout/open {1}\n# @spout.item app title subtitle detail\n# @spout.detail app jane/gh-close {1}\n")
-	writeScript(t, dir, "jane/gh-repo/main.py", "# @spout.root\n# @spout.item repo title\n# @spout.action repo PRs jane/gh-pr {@}\n")
-	writeScript(t, dir, "jane/gh-pr/main", "// @spout.item pr title\n// @spout.item pr title keywords\n"+
-		"// @spout.item draft subtitle\n// @spout.item odd title colour\n// @spout.item Bad title\n// @spout.item lonely title\n"+
-		"// @spout.action pr --confirm 'Close #{1}' jane/gh-close {1} \"by {title}\"\n"+
+		"# @spout.action app \"Open {title}\" spout/open {path}\n# @spout.item app title subtitle detail path\n# @spout.detail app jane/gh-close {1}\n")
+	writeScript(t, dir, "jane/gh-repo/main.py", "# @spout.root\n# @spout.item repo title owner name\n# @spout.action repo PRs jane/gh-pr {owner} {name}\n")
+	writeScript(t, dir, "jane/gh-pr/main", "// @spout.item pr title number author\n// @spout.item pr title keywords\n"+
+		"// @spout.item draft subtitle\n// @spout.item odd title Colour\n// @spout.item Bad title\n// @spout.item lonely title\n"+
+		"// @spout.action pr --confirm 'Close #{number}' jane/gh-close {number} \"by {title}\"\n"+
 		"// @spout.action pr Gone jane/gone\n"+
 		"// @spout.action pr Again jane/gone\n"+
 		"// @spout.action ghost Show spout/detail\n"+
@@ -89,7 +89,7 @@ func TestDiscover(t *testing.T) {
 
 	apps := reg.Commands["jane/apps"]
 	if apps == nil || !apps.Root || apps.Confirm || apps.Title != "Applications" || filepath.Base(apps.Path) != "main.sh" ||
-		len(apps.Items) != 1 || apps.Items[0].String() != "app title subtitle detail" || len(apps.Items[0].Actions) != 1 {
+		len(apps.Items) != 1 || apps.Items[0].String() != "app title subtitle detail path" || len(apps.Items[0].Actions) != 1 {
 		t.Errorf("jane/apps = %#v", apps)
 	}
 	pr := reg.Commands["jane/gh-pr"]
@@ -146,15 +146,16 @@ func TestDiscover(t *testing.T) {
 		"invalid command name", "reserved", "loose.sh: commands live in", "not executable",
 		"jane/gh-pr refers to jane/gone",
 		"@spout.item pr is declared twice",
-		"@spout.item draft must list the title field",
-		`unknown field "colour"`,
+		"@spout.item draft must list the title column",
+		`@spout.item odd: "Colour" is not a column name`,
+		"@spout.item pr: no action uses column author, which is not a field",
 		`@spout.item "Bad title" must start with a kind name`,
 		"@spout.item lonely has no @spout.action",
 		"no @spout.item ghost",
 		"unknown flag --loud",
 		"needs a title and a command",
-		"{@} cannot be used in the title",
-		"unknown placeholder {colour}",
+		`{@} in "{@}" is not a column name`,
+		"uses {colour}, which @spout.item pr does not declare",
 		"uses {subtitle}, which @spout.item pr does not declare",
 		"unclosed quote",
 		`"gh-pr" is not a command name`,

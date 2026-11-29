@@ -53,25 +53,25 @@ chmod +x ~/.config/spout/commands/jane/hello/main.sh
 Most commands print Items. Each Item is one line of tab-separated columns:
 
 ```
-kind<TAB>field…<TAB>arg…
+kind<TAB>column…
 ```
 
-The headers declare which kinds of Item the command prints, which fields each kind has, and what its actions run. From [examples/commands/example/apps/main.sh](examples/commands/example/apps/main.sh):
+The headers declare which kinds of Item the command prints, which columns each kind has, and what its actions run. From [examples/commands/example/apps/main.sh](examples/commands/example/apps/main.sh):
 
 ```sh
 #!/bin/sh
 # @spout.root Applications
-# @spout.item app title
-# @spout.action app "Open {title}" spout/open {1}
-# @spout.action app "Copy path" spout/copy-to-clipboard {1}
+# @spout.item app title path
+# @spout.action app "Open {title}" spout/open {path}
+# @spout.action app "Copy path" spout/copy-to-clipboard {path}
 mdfind "kMDItemContentType == com.apple.application-bundle" | while IFS= read -r p; do
   printf 'app\t%s\t%s\n' "$(basename "$p" .app)" "$p"
 done
 ```
 
-- `@spout.item app title` declares a kind called `app` with one field, `title`. So the first column after the kind is the title, and every column after that is an argument.
-- `printf 'app\tSafari\t/Applications/Safari.app\n'` is an `app` Item titled `Safari` with one argument, its path.
-- Each `@spout.action` adds an action to the kind. `{1}` is the Item's first argument and `{title}` its title.
+- `@spout.item app title path` declares a kind called `app` with two columns. `title` is a field, which Spout shows and searches. `path` is not a field, so it is an argument: never shown, only passed to actions.
+- `printf 'app\tSafari\t/Applications/Safari.app\n'` is an `app` Item titled `Safari` whose `path` is `/Applications/Safari.app`.
+- Each `@spout.action` adds an action to the kind. `{path}` and `{title}` are filled in from the Item's columns.
 - Enter runs the first action, Ctrl-Enter the second, and Ctrl-K opens the ActionPanel with all of them.
 
 Arguments are never shown or searched. They carry whatever the actions need, such as a path, a PID or a URL.
@@ -115,7 +115,7 @@ Headers sit in the comment block at the top of the `main` file, so any language 
 | Header | Meaning |
 |---|---|
 | `@spout.root [--confirm] [<title> [<action title>]]` | Listed on the root List with this title, which defaults to the command name. The action title, `Open` by default, is what Enter shows and what `--confirm` asks. Run with no arguments. |
-| `@spout.item <kind> <field>…` | Declares a kind of Item and its fields, in column order. Repeat for each kind. |
+| `@spout.item <kind> <column>…` | Declares a kind of Item and the names of its columns, in order. Repeat for each kind. |
 | `@spout.action <kind> [--confirm] <title> <command> [<arg>…]` | Declares an action of a kind. Repeat for each action, in order. |
 | `@spout.output list\|detail\|toast\|hud` | Where Spout shows what the command prints. Defaults to `list`. |
 
@@ -130,7 +130,7 @@ Headers sit in the comment block at the top of the `main` file, so any language 
 
 `toast` and `hud` commands are *final*: they finish the chain. Only `list` commands declare `@spout.item`.
 
-Spout checks the headers at startup and shows warnings on the root List: unknown headers, malformed declarations, kinds without actions, placeholders a kind does not declare, and actions that run a command which is not installed.
+Spout checks the headers at startup and shows warnings on the root List: unknown headers, malformed declarations, kinds without actions, placeholders a kind does not declare, argument columns no action uses, and actions that run a command which is not installed.
 
 ## Items
 
@@ -142,10 +142,10 @@ Spout checks the headers at startup and shows warnings on the root List: unknown
 | `accessories` | Shown dim on the right, such as `0.0% CPU · 1 MB`. |
 | `detail` | Markdown shown in a pane next to the List (see *Item detail*). |
 
-- Fields come first, in the order the kind lists them. Every remaining column is an argument.
+- Each line has one column for each name its kind lists, in that order. A column named after a field is shown or searched; any other column is an argument, which only actions use.
 - One command can print several kinds, and one List can mix them. Kind names are local to the command that declares them.
 - Inside a column, `\t`, `\n` and `\\` are decoded, so escape real tabs and newlines. ANSI escapes are stripped from fields. Only `detail` keeps its line breaks; the other fields show them as spaces.
-- A line that does not match its kind (too few columns, too few arguments for its actions, an empty title, an undeclared kind) turns the whole output into an error Detail.
+- A line that does not match its kind (more or fewer columns than it declares, an empty title, an undeclared kind) turns the whole output into an error Detail.
 
 ## Actions
 
@@ -157,9 +157,7 @@ The value is split like a shell would split it, with `"…"`, `'…'` and backsl
 
 | Placeholder | Becomes |
 |---|---|
-| `{1}`, `{2}`, … | The Item's arguments, by position. |
-| `{@}` | All of the Item's arguments, each as its own argument. Only as a whole argument, not in the title. |
-| `{title}`, `{subtitle}`, `{keywords}`, `{accessories}`, `{detail}` | That field. The kind must declare it. |
+| `{name}` | The Item's column of that name, a field such as `{title}` or an argument such as `{path}`. The kind must declare it. |
 | `{{`, `}}` | A literal `{` or `}`. |
 
 `--confirm` shows an Alert before the action runs. Use it when the action cannot be undone, such as Force quit in [example/process-list](examples/commands/example/process-list/main.sh). `@spout.root` takes the same flag, together with an action title for the Alert to ask with, as in [example/empty-trash](examples/commands/example/empty-trash/main.sh):
@@ -175,7 +173,7 @@ Confirmation belongs to the action, not the command: another List's action that 
 A kind with the `detail` field shows the Markdown of the Item under the cursor in a pane to the right of the List, like Raycast's `List.Item.Detail`. [example/screenshots](examples/commands/example/screenshots/main.sh) previews each screenshot with an image:
 
 ```sh
-# @spout.item screenshot title subtitle accessories detail
+# @spout.item screenshot title subtitle accessories detail path
 printf 'screenshot\t%s\t%s\t%s\t![](<%s>)\t%s\n' "$name" "$dir" "$size" "$path" "$path"
 ```
 

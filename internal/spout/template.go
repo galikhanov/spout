@@ -3,8 +3,6 @@ package spout
 import (
 	"errors"
 	"fmt"
-	"slices"
-	"strconv"
 	"strings"
 )
 
@@ -61,26 +59,19 @@ func splitWords(s string) ([]string, error) {
 	return words, nil
 }
 
-// templatePart is a piece of a template: literal text, an argument by its
-// 1-based position, or a field by name.
+// templatePart is a piece of a template: literal text, or the column it
+// names.
 type templatePart struct {
-	text  string
-	arg   int
-	field string
+	text   string
+	column string
 }
 
-// template is an action's title or one of its arguments, filled in from an
-// Item. A template that is exactly {@} stands for all of the Item's arguments.
-type template struct {
-	parts   []templatePart
-	allArgs bool
-}
+// template is an action's title or one of its arguments, filled in from the
+// columns of an Item.
+type template struct{ parts []templatePart }
 
-// parseTemplate reads {N}, {@}, {field}, {{ and }} in s.
+// parseTemplate reads {column}, {{ and }} in s.
 func parseTemplate(s string) (template, error) {
-	if s == "{@}" {
-		return template{allArgs: true}, nil
-	}
 	var t template
 	var lit strings.Builder
 	flush := func() {
@@ -106,19 +97,11 @@ func parseTemplate(s string) (template, error) {
 				return template{}, fmt.Errorf("unclosed { in %q (write {{ for a literal one)", s)
 			}
 			name := s[i+1 : i+end]
-			flush()
-			switch {
-			case name == "@":
-				return template{}, fmt.Errorf("{@} must be a whole argument, in %q", s)
-			case slices.Contains(knownFields, name):
-				t.parts = append(t.parts, templatePart{field: name})
-			default:
-				n, err := strconv.Atoi(name)
-				if err != nil || n < 1 || strconv.Itoa(n) != name {
-					return template{}, fmt.Errorf("unknown placeholder {%s} in %q", name, s)
-				}
-				t.parts = append(t.parts, templatePart{arg: n})
+			if !nameSegment.MatchString(name) {
+				return template{}, fmt.Errorf("{%s} in %q is not a column name (use a-z, 0-9 and -)", name, s)
 			}
+			flush()
+			t.parts = append(t.parts, templatePart{column: name})
 			i += end
 		default:
 			lit.WriteByte(c)
@@ -128,36 +111,24 @@ func parseTemplate(s string) (template, error) {
 	return t, nil
 }
 
-// maxArg is the highest argument position t uses, or 0.
-func (t template) maxArg() int {
-	n := 0
-	for _, p := range t.parts {
-		n = max(n, p.arg)
-	}
-	return n
-}
-
-// fields are the field names t uses.
-func (t template) fields() []string {
+// columns are the names of the columns t uses.
+func (t template) columns() []string {
 	var out []string
 	for _, p := range t.parts {
-		if p.field != "" {
-			out = append(out, p.field)
+		if p.column != "" {
+			out = append(out, p.column)
 		}
 	}
 	return out
 }
 
-// render fills t in from it. The Item must have every argument t uses.
-func (t template) render(it Item) string {
+// render fills t in, taking each column's text from value.
+func (t template) render(value func(column string) string) string {
 	var b strings.Builder
 	for _, p := range t.parts {
-		switch {
-		case p.arg > 0:
-			b.WriteString(it.Args[p.arg-1])
-		case p.field != "":
-			b.WriteString(it.field(p.field))
-		default:
+		if p.column != "" {
+			b.WriteString(value(p.column))
+		} else {
 			b.WriteString(p.text)
 		}
 	}

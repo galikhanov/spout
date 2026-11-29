@@ -250,6 +250,7 @@ func (r *Registry) add(name, dir string) {
 	}
 	kinds := cmd.Items[:0]
 	for _, s := range cmd.Items {
+		r.warnUnusedColumns(name, s)
 		if len(s.Actions) == 0 {
 			r.warn("%s: @spout.item %s has no @spout.action, ignored", name, s.Kind)
 			continue
@@ -275,7 +276,7 @@ func outputNames() string {
 	return strings.Join(names, ", ")
 }
 
-// parseItemSpec reads the value of an @spout.item header, `<kind> <field>…`.
+// parseItemSpec reads the value of an @spout.item header, `<kind> <column>…`.
 // A malformed declaration is reported as a warning and ignored.
 func (r *Registry) parseItemSpec(name, value string) (ItemSpec, bool) {
 	words := strings.Fields(value)
@@ -283,22 +284,36 @@ func (r *Registry) parseItemSpec(name, value string) (ItemSpec, bool) {
 		r.warn("%s: @spout.item %q must start with a kind name (use a-z, 0-9 and -), ignored", name, value)
 		return ItemSpec{}, false
 	}
-	spec := ItemSpec{Kind: words[0], Fields: words[1:]}
-	for i, f := range spec.Fields {
-		if !slices.Contains(knownFields, f) {
-			r.warn("%s: @spout.item %s: unknown field %q (use %s), ignored", name, spec.Kind, f, strings.Join(knownFields, ", "))
+	spec := ItemSpec{Kind: words[0], Columns: words[1:]}
+	for i, c := range spec.Columns {
+		if !nameSegment.MatchString(c) {
+			r.warn("%s: @spout.item %s: %q is not a column name (use a-z, 0-9 and -), ignored", name, spec.Kind, c)
 			return ItemSpec{}, false
 		}
-		if slices.Contains(spec.Fields[:i], f) {
-			r.warn("%s: @spout.item %s lists %s twice, ignored", name, spec.Kind, f)
+		if slices.Contains(spec.Columns[:i], c) {
+			r.warn("%s: @spout.item %s lists %s twice, ignored", name, spec.Kind, c)
 			return ItemSpec{}, false
 		}
 	}
 	if !spec.declares(FieldTitle) {
-		r.warn("%s: @spout.item %s must list the title field, ignored", name, spec.Kind)
+		r.warn("%s: @spout.item %s must list the title column, ignored", name, spec.Kind)
 		return ItemSpec{}, false
 	}
 	return spec, true
+}
+
+// warnUnusedColumns warns about the argument columns of spec that none of
+// its actions use, which is usually a misspelt field name.
+func (r *Registry) warnUnusedColumns(name string, spec ItemSpec) {
+	var used []string
+	for _, a := range spec.Actions {
+		used = append(used, a.columns()...)
+	}
+	for _, c := range spec.Columns {
+		if !isField(c) && !slices.Contains(used, c) {
+			r.warn("%s: @spout.item %s: no action uses column %s, which is not a field (%s)", name, spec.Kind, c, strings.Join(knownFields, ", "))
+		}
+	}
 }
 
 // parseAction reads the value of an @spout.action header,
@@ -335,10 +350,6 @@ func (r *Registry) parseAction(cmd *Command, value string) {
 		bad("%v", err)
 		return
 	}
-	if a.Title.allArgs {
-		bad("{@} cannot be used in the title")
-		return
-	}
 	if err := parseRun(&a, spec, words[1:]); err != nil {
 		bad("%v", err)
 		return
@@ -352,18 +363,16 @@ func parseRun(a *ActionSpec, spec *ItemSpec, words []string) error {
 	if a.Command = words[0]; !ValidName(a.Command) {
 		return fmt.Errorf("%q is not a command name", a.Command)
 	}
-	fields := a.Title.fields()
 	for _, w := range words[1:] {
 		t, err := parseTemplate(w)
 		if err != nil {
 			return err
 		}
 		a.Args = append(a.Args, t)
-		fields = append(fields, t.fields()...)
 	}
-	for _, f := range fields {
-		if !spec.declares(f) {
-			return fmt.Errorf("uses {%s}, which @spout.item %s does not declare", f, spec.Kind)
+	for _, c := range a.columns() {
+		if !spec.declares(c) {
+			return fmt.Errorf("uses {%s}, which @spout.item %s does not declare", c, spec.Kind)
 		}
 	}
 	return nil
@@ -402,11 +411,11 @@ func (r *Registry) parseRoot(cmd *Command, value string) {
 			bad("%v", err)
 			return
 		}
-		if t.allArgs || t.maxArg() > 0 || len(t.fields()) > 0 {
+		if len(t.columns()) > 0 {
 			bad("a root command has no Item, so its titles cannot use placeholders")
 			return
 		}
-		if s := plainField(t.render(Item{})); s != "" {
+		if s := plainField(t.render(nil)); s != "" {
 			titles[i] = s
 		}
 	}

@@ -18,18 +18,18 @@ example/demo  ──Pick a color──▶  example/demo-colors  ──Show──
 ```sh
 #!/bin/sh
 # @spout.root Demo
-# @spout.item message title
-# @spout.item text title
+# @spout.item message title markdown
+# @spout.item snippet title text
 # @spout.item colors title subtitle
-# @spout.action message "Show" spout/detail {1}
-# @spout.action text "Copy" spout/copy-to-clipboard {1}
+# @spout.action message "Show" spout/detail {markdown}
+# @spout.action snippet "Copy" spout/copy-to-clipboard {text}
 # @spout.action colors "Pick a color" example/demo-colors
 # The image's path is absolute, as Spout reads relative paths from its own
 # working directory.
 dir=$(cd "$(dirname "$0")" && pwd)
 message='# Hello from Spout!\n\nThis Detail is **Markdown**, with *emphasis*, `code` and [links](https://github.com).\n\n- Lists\n- quotes\n- and images:\n\n![A sunset](<'"$dir"'/data/sunset.png>)\n\n> Every line break is kept,\n> as in a GitHub comment.'
 printf 'message\tShow a message\t%s\n' "$message"
-printf 'text\tCopy "hello" to the clipboard\thello\n'
+printf 'snippet\tCopy "hello" to the clipboard\thello\n'
 printf 'colors\tPick a color\tred, green or blue\n'
 ```
 
@@ -57,11 +57,11 @@ example/process-list  ──Quit sleep──▶  example/process-kill
 ```sh
 #!/bin/sh
 # @spout.root "Kill Process"
-# @spout.item process title subtitle keywords accessories
-# @spout.action process "Quit {title}" example/process-kill {1} TERM {title}
-# @spout.action process --confirm "Force quit {title}" example/process-kill {1} KILL {title}
-# @spout.action process "Copy PID" spout/copy-to-clipboard {1}
-# @spout.action process "Copy path" spout/copy-to-clipboard {2}
+# @spout.item process title subtitle keywords accessories pid path
+# @spout.action process "Quit {title}" example/process-kill {pid} TERM {title}
+# @spout.action process --confirm "Force quit {title}" example/process-kill {pid} KILL {title}
+# @spout.action process "Copy PID" spout/copy-to-clipboard {pid}
+# @spout.action process "Copy path" spout/copy-to-clipboard {path}
 printf 'process\t%s\tpid %s\t%s\t%s\t%s\t%s\n' "$name" "$pid" "$pid" "$usage" "$pid" "$path"
 ```
 
@@ -82,12 +82,12 @@ Enter quits the process under the cursor and Ctrl-Enter force quits it after an 
 Every line a command prints is an Item:
 
 ```
-kind<TAB>field1<TAB>field2…<TAB>arg1<TAB>arg2…
+kind<TAB>column1<TAB>column2…
 ```
 
 - `kind` names one of the kinds the producer declares with `@spout.item` (see *Headers*). A kind is a label local to its producer, like a variable name: two producers can both have a kind called `file`, and they have nothing to do with each other. One List can mix several kinds.
-- The fields follow, in the order the kind's declaration lists them.
-- Every remaining column is an argument. Arguments are never shown or matched; actions pick them by position (see *Actions*). How many there are is up to the producer.
+- The columns follow, one for each name the kind's declaration lists, in that order.
+- A column named after a field (see below) is shown or matched. Any other column is an argument, such as a path or a PID: it is never shown or matched, and actions use it by its name (see *Actions*).
 - Inside any column, `\t`, `\n` and `\\` are decoded. Real tabs and newlines cannot appear in a column, so producers must escape or strip them.
 
 | Field | Meaning |
@@ -104,8 +104,7 @@ The output is an error (see *Running a command*) if any line:
 
 - has no tab,
 - names a kind the producer does not declare,
-- has fewer columns than its kind's fields need,
-- has fewer arguments than its kind's actions use, or
+- has more or fewer columns than its kind declares, or
 - has an empty title.
 
 ## Actions
@@ -123,9 +122,7 @@ An action is what an Item does: a title, the command it runs and that command's 
 
 | Placeholder | Becomes |
 |---|---|
-| `{1}`, `{2}`, … | The Item's first, second, … argument. |
-| `{@}` | All of the Item's arguments, each as its own argument. Only allowed as a whole argument, and not in the title. |
-| `{title}`, `{subtitle}`, `{keywords}`, `{accessories}`, `{detail}` | That field of the Item. The kind must declare it. |
+| `{name}` | The Item's column of that name, a field or an argument, such as `{title}` or `{path}`. The kind must declare it. |
 | `{{`, `}}` | A literal `{` or `}`. |
 
 An action does not care what its command outputs. If the command is final, it finishes the chain (see *Toast and HUD*). If it prints Items, Spout pushes its List: that is how one List leads to the next.
@@ -137,10 +134,10 @@ The first action of a kind is its primary action, run with Enter. The second, if
 A kind that declares the `detail` field gives each Item a detail: Markdown that describes it in a pane next to the List, like Raycast's `List.Item.Detail`. The pane shows it as a Detail shows a command's output (see *Detail*), images included, so a preview is an image:
 
 ```sh
-# @spout.item screenshot title subtitle accessories detail
+# @spout.item screenshot title subtitle accessories detail path
 ```
 
-`example/screenshots` prints each screenshot's path as the detail's image, and again as the argument its actions use:
+`example/screenshots` prints each screenshot's path as the detail's image, and again as the `path` argument its actions use:
 
 ```
 screenshot<TAB>Screenshot 2026-11-27 at 14.59.25<TAB>~/screenshots<TAB>221 KB<TAB>![](</Users/me/screenshots/Screenshot 2026-11-27 at 14.59.25.png>)<TAB>/Users/me/screenshots/Screenshot 2026-11-27 at 14.59.25.png
@@ -177,7 +174,7 @@ Headers are read from the top of the `main` file, the header block. It ends at t
 | Header | Meaning |
 |---|---|
 | `@spout.root [--confirm] [<title> [<action title>]]` | Lists the command on the root List, as an Item titled `<title>` with one action titled `<action title>`, and runs it from there with no arguments. The title defaults to the command name and the action title to `Open`. The value is split into words like an `@spout.action` value, so a title with spaces is quoted. `--confirm` works as it does there and needs an action title, which the Alert asks with. A root command has no Item, so its titles cannot use placeholders; `{{` and `}}` still stand for `{` and `}`. |
-| `@spout.item <kind> <field>…` | Declares one kind of Item this command prints: its name and its fields, in column order. A kind name uses `a-z`, `0-9` and `-`. Repeat the header for each kind. Required when the command's output is `list`, and not allowed otherwise. |
+| `@spout.item <kind> <column>…` | Declares one kind of Item this command prints: its name and the names of its columns, in order. Kind and column names use `a-z`, `0-9` and `-`, and `title` is required. Repeat the header for each kind. Required when the command's output is `list`, and not allowed otherwise. |
 | `@spout.action <kind> …` | Declares one action of a kind (see *Actions*). Repeat it for each action, in order. Every kind needs at least one. |
 | `@spout.output list\|detail\|toast\|hud` | Where Spout shows what the command prints, and so where it goes next. Defaults to `list` (see *Running a command*). |
 
@@ -185,8 +182,9 @@ At startup Spout warns about the following on the root List or, when there are n
 
 - unknown headers, and unknown or repeated `@spout.output` values; an unknown value is treated as `list`,
 - `@spout.root` declarations that are malformed, repeated, use an unknown flag or placeholders, or use `--confirm` without an action title; a malformed one leaves the command off the root List,
-- `@spout.item` declarations that are malformed, repeat a kind, name an unknown field or leave out `title`,
-- `@spout.action` declarations that are malformed, name an undeclared kind, use an unknown flag or placeholder, or use a field their kind does not declare,
+- `@spout.item` declarations that are malformed, repeat a kind or a column, or leave out `title`,
+- argument columns that no action of their kind uses, which usually means a misspelt field name,
+- `@spout.action` declarations that are malformed, name an undeclared kind, use an unknown flag, or use a column their kind does not declare,
 - kinds with no action, which are dropped,
 - `list` commands that declare no kinds, and commands of any other output that declare some,
 - any command an action runs that is not installed.
@@ -226,7 +224,7 @@ In the CLI, `hud` is an exit because the macOS app will run the CLI in a termina
 - Spout keeps a navigation stack. The first view is the root List: an Item for every `@spout.root` command, with the title and the one action its `@spout.root` declares. A root command that is final runs straight from it, as Raycast runs commands from root search: `example/lock-screen` locks the screen on Enter.
 - Running an action whose command prints Items, or shows a Detail, pushes the result. The Item's title is added to the breadcrumb.
 - **Esc** pops back to the previous view and shows it exactly as it was: the same search text, cursor and scroll position. Spout does not re-run the previous command, because nothing has happened since it ran.
-- After a `toast` command, Spout does re-run the List the action was run from, because the action has probably changed it. The search text stays. The cursor stays on the same Item, found by its kind and arguments; if that Item is gone, the cursor stays at the same position.
+- After a `toast` command, Spout does re-run the List the action was run from, because the action has probably changed it. The search text stays. The cursor stays on the same Item, found by its kind and argument columns; if that Item is gone, the cursor stays at the same position.
 - **Esc** on the root List exits Spout with status 130.
 - **Ctrl-C** exits Spout with status 130 from any view.
 
@@ -340,7 +338,7 @@ These are deliberately out of v1. Each can be added later without breaking exist
 - **Real columns:** several accessories, each aligned as its own column.
 - **Icons.**
 - **Remote images** in Markdown, by `http` or `https` URL.
-- **Named or typed arguments**, declared in `@spout.item` and checked by Spout.
+- **Typed arguments**, declared in `@spout.item` and checked by Spout.
 - **Distribution:** a store that lists root commands. Installing one installs every command it reaches through `@spout.action`; uninstalling removes the commands no other installed root command reaches. Versions are per owner source, a commit or tag of the owner's repository.
 - **Short names and aliases**, such as `gh-pr` when only one owner has it.
 - **External tools** such as `gh` or `qalc`, declared and checked before running.

@@ -98,11 +98,8 @@ func runCommand(ctx context.Context, cmd *Command, args []string) Outcome {
 		var decls strings.Builder
 		for _, s := range cmd.Items {
 			fmt.Fprintf(&decls, "\n# @spout.item %s", s)
-			if n := s.minArgs(); n > 0 {
-				fmt.Fprintf(&decls, "   (its actions use %d argument(s))", n)
-			}
 		}
-		text := fmt.Sprintf("%s printed %d line(s) that are not Items:\n\n%s\n\nEach line must be the kind, the fields its declaration lists, with a non-empty title, then at least as many arguments as its actions use, separated by tabs. Its kinds:\n%s",
+		text := fmt.Sprintf("%s printed %d line(s) that are not Items:\n\n%s\n\nEach line must be the kind, then one column for each name its declaration lists, separated by tabs, with a non-empty title. Its kinds:\n%s",
 			cmd.Name, len(invalid), strings.Join(shown, "\n"), decls.String())
 		return Outcome{Kind: ShowDetail, Text: text, ExitCode: 1}
 	}

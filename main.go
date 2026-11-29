@@ -34,6 +34,7 @@ func run() int {
 		return fail(err)
 	}
 	m := final.(*tui.Model)
+	fmt.Print(m.ReleaseImages())
 	if msg := m.Message(); msg != "" {
 		fmt.Println(msg)
 	}

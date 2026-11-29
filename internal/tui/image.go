@@ -1,26 +1,72 @@
 package tui
 
 import (
+	"bytes"
+	"encoding/base64"
 	"fmt"
 	"image"
 	"image/color"
+	"image/png"
+	"math"
+	"strconv"
 	"strings"
+
+	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/ansi/kitty"
 
 	"spout/internal/spout"
 )
 
-// maxImageSide bounds the size, in pixels, of an image a view keeps. Each
-// cell shows two pixels, one above the other, so this is more than a whole
-// screen shows, and it keeps a large screenshot cheap to draw again at
-// another size.
-const maxImageSide = 512
+const (
+	// maxImageSide bounds the size, in pixels, of the image drawn with half
+	// blocks. Each cell shows two pixels, one above the other, so this is
+	// more than a whole screen shows, and it keeps a large screenshot cheap
+	// to draw again at another size.
+	maxImageSide = 512
+	// maxKittySide bounds the size of the PNG sent to a terminal that draws
+	// images itself: sharp on a high-density screen at the widest Detail,
+	// yet small enough to send through the pty in a moment.
+	maxKittySide = 1280
+	// Image IDs go in a placeholder's foreground colour as a 256-colour
+	// index. Indexes below 16 are left out because Bubble Tea writes them as
+	// the basic SGR colours, which do not name an image.
+	firstKittyID = 16
+	lastKittyID  = 255
+	// kittyQueryID is the image ID of the startup query that asks whether
+	// the terminal has the kitty graphics protocol.
+	kittyQueryID = 1
+)
 
-// prepare shrinks the image of a Detail outcome, off the UI goroutine.
-func prepare(out spout.Outcome) spout.Outcome {
-	if out.Image != nil {
-		out.Image = scale(out.Image, fitSize(out.Image.Bounds(), maxImageSide, maxImageSide, false))
+// kittyQuery asks whether the terminal draws kitty images: one that does
+// answers OK for a 1×1 image, and one that does not ignores it. It is sent
+// with a cell size query, which the placeholders' layout needs.
+var kittyQuery = ansi.KittyGraphics([]byte("AAAA"), "i="+strconv.Itoa(kittyQueryID), "s=1", "v=1", "a=q", "t=d", "f=24") + cellSizeQuery
+
+// cellSizeQuery asks for the size of a cell in pixels.
+const cellSizeQuery = "\x1b[16t"
+
+// prepare reads the image of a Detail outcome into a picture, off the UI
+// goroutine. With kitty set, it also encodes the PNG the terminal is sent.
+func prepare(out spout.Outcome, kitty bool) (spout.Outcome, *picture) {
+	if out.Image == nil {
+		return out, nil
 	}
-	return out
+	src := out.Image
+	p := &picture{img: scale(src, fitSize(src.Bounds(), maxImageSide, maxImageSide, false))}
+	out.Image = nil
+	if kitty {
+		size := fitSize(src.Bounds(), maxKittySide, maxKittySide, false)
+		img := src
+		if size != src.Bounds().Size() {
+			img = scale(src, size)
+		}
+		var buf bytes.Buffer
+		enc := png.Encoder{CompressionLevel: png.BestSpeed}
+		if enc.Encode(&buf, img) == nil {
+			p.png, p.size = buf.Bytes(), size
+		}
+	}
+	return out, p
 }
 
 // fitSize is the largest size with img's proportions that fits in w×h
@@ -92,13 +138,88 @@ func scale(img image.Image, size image.Point) *image.NRGBA {
 	return dst
 }
 
-// picture is an image drawn as text, remembered for the last size it was
-// drawn at.
+// picture is an image a view shows. A terminal with the kitty graphics
+// protocol is sent png once and draws it in place of placeholder cells;
+// anywhere else it is drawn with half blocks from img, remembered for the
+// last size it was drawn at.
 type picture struct {
 	img         image.Image
 	cols, rows  int
 	dark, color bool
 	lines       []string
+
+	png  []byte
+	size image.Point
+	// id is the image ID the terminal holds png under, or 0 while it holds
+	// none, and placed is the size in cells of its placement.
+	id     int
+	placed image.Point
+}
+
+// cellsFor is the size in cells of the largest box with p's proportions
+// that fits in cols×rows cells of cell pixels each.
+func (p *picture) cellsFor(cols, rows int, cell image.Point) image.Point {
+	if p.size.X == 0 || p.size.Y == 0 || cols <= 0 || rows <= 0 {
+		return image.Point{}
+	}
+	w, h := float64(p.size.X), float64(p.size.Y)
+	s := math.Min(float64(cols*cell.X)/w, float64(rows*cell.Y)/h)
+	c := int(math.Round(w * s / float64(cell.X)))
+	r := int(math.Round(h * s / float64(cell.Y)))
+	return image.Pt(min(max(c, 1), cols), min(max(r, 1), rows))
+}
+
+// placeholders are the lines of cells a terminal draws image id in. Each
+// cell is the kitty placeholder character with two diacritics that number
+// its row and column, coloured with the image ID.
+func placeholders(id int, size image.Point) []string {
+	lines := make([]string, size.Y)
+	for r := range lines {
+		var b strings.Builder
+		b.WriteString("\x1b[38;5;" + strconv.Itoa(id) + "m")
+		for c := 0; c < size.X; c++ {
+			b.WriteRune(kitty.Placeholder)
+			b.WriteRune(kitty.Diacritic(r))
+			b.WriteRune(kitty.Diacritic(c))
+		}
+		b.WriteString("\x1b[39m")
+		lines[r] = b.String()
+	}
+	return lines
+}
+
+// kittyTransmit sends png to the terminal as image id with a virtual
+// placement of size cells, which placeholder cells show. The data goes in
+// chunks, as the protocol requires.
+func kittyTransmit(id int, data []byte, size image.Point) string {
+	const chunk = 4096
+	enc := base64.StdEncoding.EncodeToString(data)
+	var b strings.Builder
+	for i := 0; i < len(enc) || i == 0; i += chunk {
+		end := min(i+chunk, len(enc))
+		more := "m=0"
+		if end < len(enc) {
+			more = "m=1"
+		}
+		opts := []string{more}
+		if i == 0 {
+			opts = []string{"a=T", "U=1", "f=100", "q=2", "i=" + strconv.Itoa(id), "p=1",
+				"c=" + strconv.Itoa(size.X), "r=" + strconv.Itoa(size.Y), more}
+		}
+		b.WriteString(ansi.KittyGraphics([]byte(enc[i:end]), opts...))
+	}
+	return b.String()
+}
+
+// kittyPlace moves image id's virtual placement to a new size in cells.
+func kittyPlace(id int, size image.Point) string {
+	return ansi.KittyGraphics(nil, "a=p", "U=1", "q=2", "i="+strconv.Itoa(id), "p=1",
+		"c="+strconv.Itoa(size.X), "r="+strconv.Itoa(size.Y))
+}
+
+// kittyDelete frees image id and its placements in the terminal.
+func kittyDelete(id int) string {
+	return ansi.KittyGraphics(nil, "a=d", "d=I", "q=2", "i="+strconv.Itoa(id))
 }
 
 // draw returns the image as lines of at most cols cells, at most rows lines,

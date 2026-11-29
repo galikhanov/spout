@@ -283,7 +283,10 @@ The actions of the Item under the cursor, in a box over the bottom right of the 
 
 Full-screen plain text: the output of a `@spout.output detail` command such as `spout/detail`, an error, or the message about missing root commands.
 
-When a `@spout.output detail` command prints an image, the Detail, or the List's detail pane, shows the image instead, as large as fits. Each cell is a `▀` whose two colours are two pixels, one above the other, so it works in any terminal that shows 24-bit or 256 colours. Transparent pixels are blended with black on a dark background and white on a light one. Without colour, a line such as `Image, 2922 × 1392` stands in for the image.
+When a `@spout.output detail` command prints an image, the Detail, or the List's detail pane, shows the image instead, as large as fits.
+
+- **Terminals with the kitty graphics protocol** draw the image themselves, at full resolution. At startup Spout asks the terminal whether it has the protocol, and asks for its cell size in pixels. If the terminal answers, Spout sends it each image the first time the image is on screen, as a PNG at most 1280 pixels on its longer side. Spout then draws the image with the protocol's Unicode placeholder cells, which the terminal fills with the image. Each image is sent once, and a resize only moves it. Spout frees the images when it exits. This needs 256 colours or more, because a placeholder carries its image's ID as a colour. Kitty, Ghostty, and terminals built on Ghostty, such as Rex, have the protocol; tmux does not pass it through.
+- **Any other terminal** gets half blocks. Each cell is a `▀` whose two colours are two pixels, one above the other, so it works in any terminal that shows 24-bit or 256 colours. Transparent pixels are blended with black on a dark background and white on a light one. Without colour, a line such as `Image, 2922 × 1392` stands in for the image.
 
 | Key | Does |
 |---|---|
@@ -331,7 +334,7 @@ These are deliberately out of v1. Each can be added later without breaking exist
 - **Action shortcuts:** keys for actions past the second, like Raycast's `shortcut`, as another `@spout.action` flag.
 - **Per-Item actions:** hiding some of a kind's actions on one Item. Today a producer declares a second kind instead.
 - **Item detail:** metadata rows below the text or image, like Raycast's `List.Item.Detail.Metadata`; scrolling the pane; a key that hides it.
-- **Terminal graphics:** drawing images at full resolution with the kitty or iTerm2 graphics protocols where the terminal has them, rather than with half blocks.
+- **Terminal graphics:** the iTerm2 and Sixel image protocols, and the kitty protocol through tmux.
 - **Sections:** headings that group the Items of a List.
 - **Real columns:** several accessories, each aligned as its own column.
 - **Icons.**

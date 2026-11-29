@@ -6,6 +6,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"image"
 	"slices"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/colorprofile"
+	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 
 	"spout/internal/spout"
@@ -137,10 +139,12 @@ type (
 	runDoneMsg struct {
 		id  int
 		out spout.Outcome
+		pic *picture
 	}
 	detailDoneMsg struct {
 		id  int
 		out spout.Outcome
+		pic *picture
 	}
 	spinnerShowMsg  struct{ id int }
 	spinnerTickMsg  struct{ id int }
@@ -166,6 +170,15 @@ type Model struct {
 	dark      bool
 	profile   colorprofile.Profile
 	graphemes bool
+	// kitty says whether the terminal draws images with the kitty graphics
+	// protocol, and cell is the size of a cell in pixels.
+	kitty bool
+	cell  image.Point
+
+	// images holds the picture the terminal keeps under each kitty image
+	// ID, and nextImage is the ID to take next, once all are taken.
+	images    [lastKittyID + 1]*picture
+	nextImage int
 
 	run       *running
 	nextRunID int
@@ -200,6 +213,8 @@ func New(reg *spout.Registry, dir string) *Model {
 		startWarnings: reg.Warnings,
 		dark:          true,
 		profile:       colorprofile.TrueColor,
+		cell:          image.Pt(8, 16),
+		nextImage:     firstKittyID,
 		after: func(d time.Duration, msg tea.Msg) tea.Cmd {
 			return tea.Tick(d, func(time.Time) tea.Msg { return msg })
 		},
@@ -233,8 +248,9 @@ func rootStep(reg *spout.Registry, dir string) *step {
 	return s
 }
 
-// newStep turns the outcome of running command into a view titled title.
-func (m *Model) newStep(title, command string, args []string, out spout.Outcome) *step {
+// newStep turns the outcome of running command, and the picture it printed,
+// into a view titled title.
+func (m *Model) newStep(title, command string, args []string, out spout.Outcome, pic *picture) *step {
 	s := &step{title: title, command: command, args: args}
 	switch out.Kind {
 	case spout.ShowList:
@@ -246,9 +262,7 @@ func (m *Model) newStep(title, command string, args []string, out spout.Outcome)
 	default:
 		s.kind = detailView
 		s.text = out.Text
-		if out.Image != nil {
-			s.image = &picture{img: out.Image}
-		}
+		s.image = pic
 		s.exitCode = out.ExitCode
 	}
 	return s
@@ -271,16 +285,90 @@ func (m *Model) leave() {
 	t.searchPos = m.input.Position()
 }
 
-func (m *Model) Init() tea.Cmd { return tea.RequestBackgroundColor }
+func (m *Model) Init() tea.Cmd {
+	return tea.Batch(tea.RequestBackgroundColor, tea.Raw(kittyQuery))
+}
 
 // Update handles msg, then starts the detail command of the Item now under
-// the cursor if its detail pane has nothing to show for it yet.
+// the cursor if its detail pane has nothing to show for it yet, and sends
+// the terminal the image on screen if the terminal draws images itself.
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	_, cmd := m.update(msg)
 	if d := m.syncDetail(); d != nil {
 		cmd = tea.Batch(cmd, d)
 	}
+	if i := m.syncImage(); i != nil {
+		cmd = tea.Batch(cmd, i)
+	}
 	return m, cmd
+}
+
+// ReleaseImages frees, in the terminal, the images Spout sent it. It is
+// empty when there are none. Write it once the program has ended.
+func (m *Model) ReleaseImages() string {
+	var b strings.Builder
+	for id, p := range m.images {
+		if p != nil {
+			b.WriteString(kittyDelete(id))
+		}
+	}
+	return b.String()
+}
+
+// drawsKitty says whether images go to the terminal to draw. Placeholder
+// cells carry the image ID in a 256-colour index, which needs 256 colours.
+func (m *Model) drawsKitty() bool {
+	return m.kitty && m.profile >= colorprofile.ANSI256
+}
+
+// shownPicture is the picture on screen and the cells it may take.
+func (m *Model) shownPicture() (*picture, int, int) {
+	t := m.top()
+	switch {
+	case t.kind == detailView && t.image != nil:
+		return t.image, m.detailWidth(), m.detailRows()
+	case t.kind == listView && m.showsPane(t):
+		it, ok := current(t)
+		if !ok || it.Detail == nil {
+			return nil, 0, 0
+		}
+		if d := t.details[detailKey(it.Detail)]; d != nil && d.picture != nil {
+			cols, rows := m.paneBox()
+			return d.picture, cols, rows
+		}
+	}
+	return nil, 0, 0
+}
+
+// syncImage sends the terminal the picture on screen, or a placement of the
+// size it now takes, when the terminal draws images itself. A picture is
+// sent once and keeps its ID until the IDs run out and another takes it.
+func (m *Model) syncImage() tea.Cmd {
+	if !m.drawsKitty() {
+		return nil
+	}
+	p, cols, rows := m.shownPicture()
+	if p == nil || p.png == nil {
+		return nil
+	}
+	size := p.cellsFor(cols, rows, m.cell)
+	if size == (image.Point{}) || (p.id != 0 && p.placed == size) {
+		return nil
+	}
+	p.placed = size
+	if p.id != 0 {
+		return tea.Raw(kittyPlace(p.id, size))
+	}
+	id := m.nextImage
+	m.nextImage++
+	if m.nextImage > lastKittyID {
+		m.nextImage = firstKittyID
+	}
+	if old := m.images[id]; old != nil {
+		old.id, old.placed = 0, image.Point{}
+	}
+	m.images[id], p.id = p, id
+	return tea.Raw(kittyTransmit(id, p.png, size))
 }
 
 func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -289,6 +377,20 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 		m.input.SetWidth(max(1, m.width))
 		m.ensureVisible()
+		if m.kitty {
+			// A new window size may come with a new font size.
+			return m, tea.Raw(cellSizeQuery)
+		}
+		return m, nil
+	case uv.KittyGraphicsEvent:
+		if msg.Options.ID == kittyQueryID && string(msg.Payload) == "OK" {
+			m.kitty = true
+		}
+		return m, nil
+	case uv.CellSizeEvent:
+		if msg.Width > 0 && msg.Height > 0 {
+			m.cell = image.Pt(msg.Width, msg.Height)
+		}
 		return m, nil
 	case runDoneMsg:
 		if m.run == nil || msg.id != m.run.id {
@@ -297,7 +399,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		r := m.run
 		m.run = nil
 		r.cancel()
-		return m, m.finish(r, msg.out)
+		return m, m.finish(r, msg.out, msg.pic)
 	case detailDoneMsg:
 		d := m.detail
 		if d == nil || msg.id != d.id {
@@ -306,7 +408,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.detail = nil
 		d.cancel()
 		if msg.out.Kind != spout.Canceled {
-			d.step.details[d.key] = newItemDetail(d.key, msg.out)
+			d.step.details[d.key] = newItemDetail(d.key, msg.out, msg.pic)
 		}
 		return m, nil
 	case spinnerShowMsg:
@@ -509,9 +611,12 @@ func (m *Model) start(r *running, name string, args []string) tea.Cmd {
 	r.cancel = cancel
 	m.run = r
 	m.frame = 0
-	execute, id := m.execute, r.id
+	execute, id, kitty := m.execute, r.id, m.drawsKitty()
 	return tea.Batch(
-		func() tea.Msg { return runDoneMsg{id: id, out: prepare(execute(ctx, name, args))} },
+		func() tea.Msg {
+			out, pic := prepare(execute(ctx, name, args), kitty)
+			return runDoneMsg{id: id, out: out, pic: pic}
+		},
 		m.after(spinnerDelay, spinnerShowMsg{id}),
 	)
 }
@@ -545,16 +650,19 @@ func (m *Model) syncDetail() tea.Cmd {
 	m.nextRunID++
 	ctx, cancel := context.WithCancel(context.Background())
 	m.detail = &detailRun{id: m.nextRunID, key: key, step: t, cancel: cancel}
-	execute, id, name, args := m.execute, m.nextRunID, want.Command, want.Args
-	return func() tea.Msg { return detailDoneMsg{id: id, out: prepare(execute(ctx, name, args))} }
+	execute, id, name, args, kitty := m.execute, m.nextRunID, want.Command, want.Args, m.drawsKitty()
+	return func() tea.Msg {
+		out, pic := prepare(execute(ctx, name, args), kitty)
+		return detailDoneMsg{id: id, out: out, pic: pic}
+	}
 }
 
-func newItemDetail(key string, out spout.Outcome) *itemDetail {
+func newItemDetail(key string, out spout.Outcome, pic *picture) *itemDetail {
 	d := &itemDetail{out: out}
 	switch {
-	case out.Kind == spout.ShowDetail && out.Image != nil:
-		d.picture = &picture{img: out.Image}
-	case out.Kind != spout.ShowDetail:
+	case out.Kind == spout.ShowDetail:
+		d.picture = pic
+	default:
 		name, _, _ := strings.Cut(key, "\x00")
 		d.out = spout.Outcome{Kind: spout.ShowDetail, ExitCode: 1,
 			Text: name + " is not a @spout.output detail command, so it cannot show an Item detail"}
@@ -569,18 +677,18 @@ func (m *Model) cancelRun() {
 	}
 }
 
-// finish acts on the outcome of run r.
-func (m *Model) finish(r *running, out spout.Outcome) tea.Cmd {
+// finish acts on the outcome of run r and the picture it printed.
+func (m *Model) finish(r *running, out spout.Outcome, pic *picture) tea.Cmd {
 	if out.Kind == spout.Canceled {
 		return nil
 	}
 	if r.kind == rerunRun {
-		m.replaceTop(out)
+		m.replaceTop(out, pic)
 		return m.showToast(r.message)
 	}
 	if out.Kind != spout.Finish {
 		m.leave()
-		m.stack = append(m.stack, m.newStep(r.picked.Title, r.name, r.args, out))
+		m.stack = append(m.stack, m.newStep(r.picked.Title, r.name, r.args, out, pic))
 		m.enter()
 		return nil
 	}
@@ -600,9 +708,9 @@ func (m *Model) finish(r *running, out spout.Outcome) tea.Cmd {
 
 // replaceTop swaps the top view for the re-run result of its command, keeping
 // the search text and the cursor's Item.
-func (m *Model) replaceTop(out spout.Outcome) {
+func (m *Model) replaceTop(out spout.Outcome, pic *picture) {
 	old := m.top()
-	s := m.newStep(old.title, old.command, old.args, out)
+	s := m.newStep(old.title, old.command, old.args, out, pic)
 	if s.kind == listView && old.kind == listView {
 		s.search, s.searchPos = old.search, old.searchPos
 		s.matches = filter(s.items, s.search)

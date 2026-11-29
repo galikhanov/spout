@@ -2,11 +2,16 @@ package tui
 
 import (
 	"context"
+	"fmt"
+	"image"
 	"strings"
 	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/colorprofile"
+	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/charmbracelet/x/ansi/kitty"
 
 	"spout/internal/spout"
 )
@@ -22,6 +27,8 @@ type harness struct {
 	hold bool
 	held []tea.Cmd
 	quit bool
+	// raw is what the model wrote to the terminal past the view.
+	raw []string
 }
 
 // fakeCommand is a command of the test registry: its outcome for given args.
@@ -89,6 +96,8 @@ func (h *harness) exec(cmd tea.Cmd) {
 		}
 	case tea.QuitMsg:
 		h.quit = true
+	case tea.RawMsg:
+		h.raw = append(h.raw, fmt.Sprint(msg.Msg))
 	case nil:
 	default:
 		h.send(msg)
@@ -599,5 +608,125 @@ func TestItemDetailStopsWhenCursorMoves(t *testing.T) {
 	h.release()
 	if _, ok := h.m.top().details[detailKey(first.step.items[1].Detail)]; ok {
 		t.Error("a stopped detail's late result is dropped")
+	}
+}
+
+// pictures is a List of Items whose details are images, and one that opens
+// an image as a Detail.
+func pictures() map[string]fakeCommand {
+	return map[string]fakeCommand{
+		"o/files": {root: true, run: func([]string) spout.Outcome {
+			return list(
+				withDetail(item("wide", nil, act("Open", "o/picture", "16", "8")), "o/picture", "16", "8"),
+				withDetail(item("tall", nil, act("Open", "o/picture", "8", "16")), "o/picture", "8", "16"),
+				withDetail(item("square", nil, act("Open", "o/picture", "8", "8")), "o/picture", "8", "8"),
+			)
+		}},
+		"o/picture": {run: func(args []string) spout.Outcome {
+			var w, h int
+			fmt.Sscan(args[0]+" "+args[1], &w, &h)
+			return spout.Outcome{Kind: spout.ShowDetail, Image: gradient(w, h)}
+		}},
+	}
+}
+
+// kittyTerminal answers the startup queries as a terminal with the kitty
+// graphics protocol and 8×16 pixel cells does.
+func kittyTerminal(h *harness) {
+	h.send(uv.KittyGraphicsEvent{Options: kitty.Options{ID: kittyQueryID}, Payload: []byte("OK")})
+	h.send(uv.CellSizeEvent{Width: 8, Height: 16})
+}
+
+func TestKittyImages(t *testing.T) {
+	h := newHarness(t, pictures())
+	kittyTerminal(h)
+	h.send(tea.WindowSizeMsg{Width: 100, Height: 12})
+	h.raw = nil
+	h.press("enter")
+	// The pane's content is 55×7 cells; a 2:1 image fills its height.
+	if len(h.raw) != 1 || !strings.Contains(h.raw[0], "a=T,U=1,f=100,q=2,i=16,p=1,c=28,r=7,") {
+		t.Fatalf("the image under the cursor is sent once, placed to fit the pane: %q", h.raw)
+	}
+	v := h.m.View().Content
+	if strings.Count(v, string(kitty.Placeholder)) != 28*7 || !strings.Contains(v, "\x1b[38;5;16m") {
+		t.Errorf("the pane draws the image with placeholder cells of its ID:\n%q", v)
+	}
+	if strings.Contains(v, "▀") {
+		t.Error("no half blocks are drawn where the terminal draws the image")
+	}
+
+	h.press("down")
+	if len(h.raw) != 2 || !strings.Contains(h.raw[1], "i=17,p=1,c=7,r=7,") {
+		t.Errorf("another image gets the next ID: %q", h.raw[1:])
+	}
+	h.press("up")
+	if len(h.raw) != 2 {
+		t.Errorf("an image the terminal holds is not sent again: %q", h.raw[2:])
+	}
+
+	h.send(tea.WindowSizeMsg{Width: 100, Height: 9})
+	if got := h.raw[len(h.raw)-1]; got != kittyPlace(16, image.Pt(16, 4)) {
+		t.Errorf("a resize moves the placement without sending the image: %q", got)
+	}
+	if v := h.m.View().Content; strings.Count(v, string(kitty.Placeholder)) != 16*4 {
+		t.Errorf("the placeholders follow the new placement:\n%q", v)
+	}
+
+	h.press("enter")
+	if got := h.raw[len(h.raw)-1]; !strings.Contains(got, "a=T,") || !strings.Contains(got, "i=18,") {
+		t.Errorf("an image Detail is sent too: %q", got)
+	}
+	if !strings.Contains(h.m.View().Content, "\x1b[38;5;18m") {
+		t.Error("the Detail draws the image with placeholder cells")
+	}
+
+	release := h.m.ReleaseImages()
+	for _, id := range []int{16, 17, 18} {
+		if !strings.Contains(release, kittyDelete(id)) {
+			t.Errorf("image %d is freed at the end: %q", id, release)
+		}
+	}
+}
+
+func TestKittyImageIDsAreReused(t *testing.T) {
+	h := newHarness(t, pictures())
+	kittyTerminal(h)
+	h.send(tea.WindowSizeMsg{Width: 100, Height: 12})
+	h.press("enter")
+	first := h.m.images[16]
+	h.m.nextImage = lastKittyID
+	h.press("down", "down")
+	if h.m.nextImage != firstKittyID+1 || h.m.images[16] == first || first.id != 0 {
+		t.Fatalf("after the last ID the first is taken again from the image that had it, next = %d", h.m.nextImage)
+	}
+	h.raw = nil
+	h.press("up", "up")
+	if len(h.raw) != 1 || !strings.Contains(h.raw[0], "a=T,") || !strings.Contains(h.raw[0], "i=17,") {
+		t.Errorf("an image whose ID was taken is sent again under a new one: %q", h.raw)
+	}
+}
+
+func TestNoKittyWithoutAnswer(t *testing.T) {
+	h := newHarness(t, pictures())
+	h.send(uv.KittyGraphicsEvent{Options: kitty.Options{ID: kittyQueryID}, Payload: []byte("ENOTSUPPORTED:")})
+	h.send(tea.WindowSizeMsg{Width: 100, Height: 12})
+	h.press("enter")
+	v := h.m.View().Content
+	if len(h.raw) != 0 || strings.ContainsRune(v, kitty.Placeholder) || !strings.Contains(v, "▀") {
+		t.Errorf("a terminal that does not answer OK gets half blocks, raw = %q:\n%s", h.raw, v)
+	}
+	if h.m.ReleaseImages() != "" {
+		t.Error("nothing is freed when nothing was sent")
+	}
+}
+
+func TestKittyNeeds256Colours(t *testing.T) {
+	h := newHarness(t, pictures())
+	kittyTerminal(h)
+	h.send(tea.ColorProfileMsg{Profile: colorprofile.ANSI})
+	h.send(tea.WindowSizeMsg{Width: 100, Height: 12})
+	h.press("enter")
+	if strings.ContainsRune(h.m.View().Content, kitty.Placeholder) {
+		t.Error("16 colours cannot carry an image ID, so the pane uses half blocks")
 	}
 }

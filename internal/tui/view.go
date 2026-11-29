@@ -195,10 +195,9 @@ func (m *Model) paneSplit() int { return min(max(m.width*2/5, 30), 64) }
 // way for the pane.
 func (m *Model) splitLines(th theme, t *step, dimmed bool) []string {
 	lw := m.paneSplit()
-	pw := m.width - lw - 1
 	rows := max(0, m.height-listChrome)
 	left := fillLines(m.listLines(th, t, dimmed, lw, false), rows)
-	right := fillLines(m.paneLines(th, t, pw, rows, dimmed), rows)
+	right := fillLines(m.paneLines(th, t, dimmed), rows)
 	sep := fg(th.subtle).Render("│")
 	out := make([]string, rows)
 	for i := range out {
@@ -207,11 +206,11 @@ func (m *Model) splitLines(th theme, t *step, dimmed bool) []string {
 	return out
 }
 
-// paneLines draws the detail of the Item under the cursor of List t, pw cells
-// wide and at most rows lines tall: its text, wrapped and cut at the bottom,
-// or its image, centred and as large as fits. Until its command finishes, or
-// for an Item with no detail, the pane is blank.
-func (m *Model) paneLines(th theme, t *step, pw, rows int, dimmed bool) []string {
+// paneLines draws the detail of the Item under the cursor of List t, as
+// large as paneBox: its text, wrapped and cut at the bottom, or its image,
+// centred and as large as fits. Until its command finishes, or for an Item
+// with no detail, the pane is blank.
+func (m *Model) paneLines(th theme, t *step, dimmed bool) []string {
 	it, ok := current(t)
 	if !ok || it.Detail == nil {
 		return nil
@@ -221,11 +220,11 @@ func (m *Model) paneLines(th theme, t *step, pw, rows int, dimmed bool) []string
 		return nil
 	}
 	mx := m.margin()
-	cw, ch := max(1, pw-2*mx), max(0, rows-1)
+	cw, ch := m.paneBox()
 	pad := strings.Repeat(" ", mx)
 	out := []string{""}
 	if d.picture != nil {
-		for _, l := range d.picture.draw(cw, ch, m.dark, th.color) {
+		for _, l := range m.pictureLines(d.picture, cw, ch, th) {
 			out = append(out, pad+strings.Repeat(" ", max(0, (cw-width(l))/2))+l)
 		}
 		return out
@@ -245,6 +244,24 @@ func (m *Model) paneLines(th theme, t *step, pw, rows int, dimmed bool) []string
 		out = append(out, pad+style.Render(l))
 	}
 	return out
+}
+
+// paneBox is the size in cells of the detail pane's content, inside its
+// margins and below its blank first line.
+func (m *Model) paneBox() (int, int) {
+	pw := m.width - m.paneSplit() - 1
+	rows := max(0, m.height-listChrome)
+	return max(1, pw-2*m.margin()), max(0, rows-1)
+}
+
+// pictureLines draws p in at most cols×rows cells: as placeholder cells
+// once the terminal holds it placed at that size, and with half blocks
+// otherwise.
+func (m *Model) pictureLines(p *picture, cols, rows int, th theme) []string {
+	if m.drawsKitty() && p.id != 0 && p.placed == p.cellsFor(cols, rows, m.cell) {
+		return placeholders(p.id, p.placed)
+	}
+	return p.draw(cols, rows, m.dark, th.color)
 }
 
 // listLines draws the warnings and the visible Items of List t, w cells
@@ -349,8 +366,7 @@ func (m *Model) detailRows() int { return max(1, m.height-detailChrome) }
 // large as fits on screen.
 func (m *Model) detailLines(t *step) []string {
 	if t.image != nil {
-		th := newTheme(m.dark, m.profile)
-		return t.image.draw(m.detailWidth(), m.detailRows(), m.dark, th.color)
+		return m.pictureLines(t.image, m.detailWidth(), m.detailRows(), newTheme(m.dark, m.profile))
 	}
 	text := strings.NewReplacer("\r\n", "\n", "\r", "", "\t", "    ").Replace(m.clean(t.text))
 	return strings.Split(ansi.Wrap(text, m.detailWidth(), ""), "\n")

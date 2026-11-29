@@ -122,16 +122,16 @@ func TestBuiltins(t *testing.T) {
 		t.Errorf("warning: %s", w)
 	}
 	ctx := context.Background()
-	if out := Execute(ctx, reg, DetailCommand, []string{"a", "b c"}); out.Kind != ShowDetail || out.Text != "a\nb c" {
+	if out := Execute(ctx, reg, "spout/detail", []string{"a", "b c"}); out.Kind != ShowDetail || out.Text != "a\nb c" {
 		t.Errorf("detail: %#v", out)
 	}
-	if out := Execute(ctx, reg, OpenCommand, nil); out.Kind != ShowDetail || out.ExitCode != 1 || !strings.Contains(out.Text, "needs a target") {
+	if out := Execute(ctx, reg, "spout/open", nil); out.Kind != ShowDetail || out.ExitCode != 1 || !strings.Contains(out.Text, "needs a target") {
 		t.Errorf("open without target: %#v", out)
 	}
-	if out := Execute(ctx, reg, CopyCommand, nil); out.Kind != ShowDetail || out.ExitCode != 1 || !strings.Contains(out.Text, "needs a text") {
+	if out := Execute(ctx, reg, "spout/copy-to-clipboard", nil); out.Kind != ShowDetail || out.ExitCode != 1 || !strings.Contains(out.Text, "needs a text") {
 		t.Errorf("copy without text: %#v", out)
 	}
-	if c := reg.Commands[OpenCommand]; c == nil || c.Output != HUD {
+	if c := reg.Commands["spout/open"]; c == nil || c.Output != HUD {
 		t.Errorf("spout/open = %#v", c)
 	}
 
@@ -139,7 +139,7 @@ func TestBuiltins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again.Commands[DetailCommand].Path != reg.Commands[DetailCommand].Path {
+	if again.Commands["spout/detail"].Path != reg.Commands["spout/detail"].Path {
 		t.Error("the built-ins are written to the cache once and reused")
 	}
 }

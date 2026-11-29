@@ -131,7 +131,7 @@ func TestDiscover(t *testing.T) {
 	if c := reg.Commands["jane/wordy"]; c == nil || c.Output != Detail || len(c.Items) != 0 {
 		t.Errorf("jane/wordy = %#v", c)
 	}
-	for _, b := range []string{OpenCommand, CopyCommand, CopyFileCommand, RevealCommand, DetailCommand} {
+	for _, b := range []string{"spout/open", "spout/copy-to-clipboard", "spout/copy-file-to-clipboard", "spout/reveal", "spout/detail"} {
 		if reg.Commands[b] == nil {
 			t.Errorf("built-in %s is missing", b)
 		}

@@ -154,7 +154,7 @@ func parseLine(line string, specs []ItemSpec) (it Item, undeclared string, ok bo
 	if len(cols) < 2 || cols[0] == "" {
 		return Item{}, "", false
 	}
-	kind := Decode(cols[0])
+	kind := decode(cols[0])
 	i := slices.IndexFunc(specs, func(s ItemSpec) bool { return s.Kind == kind })
 	if i < 0 {
 		return Item{}, kind, false
@@ -166,10 +166,10 @@ func parseLine(line string, specs []ItemSpec) (it Item, undeclared string, ok bo
 	it.Kind = kind
 	for j, f := range spec.Fields {
 		if f == FieldDetail {
-			it.Detail = detailField(Decode(cols[1+j]))
+			it.Detail = detailField(decode(cols[1+j]))
 			continue
 		}
-		v := plainField(Decode(cols[1+j]))
+		v := plainField(decode(cols[1+j]))
 		switch f {
 		case FieldTitle:
 			it.Title = v
@@ -185,7 +185,7 @@ func parseLine(line string, specs []ItemSpec) (it Item, undeclared string, ok bo
 		return Item{}, "", false
 	}
 	for _, a := range cols[1+len(spec.Fields):] {
-		it.Args = append(it.Args, Decode(a))
+		it.Args = append(it.Args, decode(a))
 	}
 	if len(it.Args) < spec.minArgs() {
 		return Item{}, "", false
@@ -221,9 +221,9 @@ func parseOutput(out string, specs []ItemSpec) (items []Item, invalid, undeclare
 	return items, invalid, undeclared
 }
 
-// Decode turns the escapes \t, \n and \\ into the characters they stand for.
+// decode turns the escapes \t, \n and \\ into the characters they stand for.
 // Any other backslash is kept as is.
-func Decode(field string) string {
+func decode(field string) string {
 	if !strings.Contains(field, `\`) {
 		return field
 	}

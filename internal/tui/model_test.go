@@ -66,7 +66,7 @@ func newHarness(t *testing.T, cmds map[string]fakeCommand) *harness {
 		return nil
 	}
 	h.m.execute = func(_ context.Context, name string, args []string) spout.Outcome {
-		if name == spout.DetailCommand {
+		if name == detailCommand {
 			return fakeDetail(args)
 		}
 		return cmds[name].run(args)
@@ -74,6 +74,12 @@ func newHarness(t *testing.T, cmds map[string]fakeCommand) *harness {
 	h.send(tea.WindowSizeMsg{Width: 80, Height: 12})
 	return h
 }
+
+// The built-ins the fake commands' actions run.
+const (
+	detailCommand = "spout/detail"
+	copyCommand   = "spout/copy-to-clipboard"
+)
 
 // fakeDetail stands in for the spout/detail built-in, which the test
 // registry does not install.
@@ -197,7 +203,7 @@ func processes(alive map[string]bool) map[string]fakeCommand {
 				if alive[p] {
 					force := act("Force quit "+p, "o/kill", p)
 					force.Confirm = true
-					items = append(items, item(p, []string{p}, act("Quit "+p, "o/kill", p), force, act("Info", spout.DetailCommand, "about "+p)))
+					items = append(items, item(p, []string{p}, act("Quit "+p, "o/kill", p), force, act("Info", detailCommand, "about "+p)))
 				}
 			}
 			return list(items...)
@@ -218,7 +224,7 @@ func TestPopRestoresSearchAndCursor(t *testing.T) {
 		"o/list": {root: true, run: func([]string) spout.Outcome {
 			return list(item("one", nil, act("Open", "o/sub")), item("two", nil, act("Open", "o/sub")), item("three", nil, act("Open", "o/sub")))
 		}},
-		"o/sub": {run: func([]string) spout.Outcome { return list(item("inner", nil, act("Show", spout.DetailCommand))) }},
+		"o/sub": {run: func([]string) spout.Outcome { return list(item("inner", nil, act("Show", detailCommand))) }},
 	})
 	h.press("enter")
 	if got := h.breadcrumb(); got != "Spout › o/list" {
@@ -311,7 +317,7 @@ func TestActionPanel(t *testing.T) {
 	}
 
 	h.press("ctrl+k", "down", "down", "down", "enter") // Info, the last action
-	if h.m.top().kind != detailView || h.m.top().text != "about "+item {
+	if h.m.top().kind != detailView || h.m.top().doc.src != "about "+item {
 		t.Fatalf("the panel runs the action under its cursor: %#v", h.m.top())
 	}
 	if got := h.breadcrumb(); got != "Spout › o/procs › "+item {
@@ -380,7 +386,7 @@ func TestConfirmRoot(t *testing.T) {
 func TestCtrlEnterWithoutSecondAction(t *testing.T) {
 	h := newHarness(t, map[string]fakeCommand{
 		"o/list": {root: true, run: func([]string) spout.Outcome {
-			return list(item("one", nil, act("Show", spout.DetailCommand, "hi")))
+			return list(item("one", nil, act("Show", detailCommand, "hi")))
 		}},
 	})
 	h.press("enter", "ctrl+enter")
@@ -475,7 +481,7 @@ func TestDetail(t *testing.T) {
 	long := strings.Repeat("line\n", 30)
 	h := newHarness(t, map[string]fakeCommand{
 		"o/list": {root: true, run: func([]string) spout.Outcome {
-			return list(item("Show", nil, act("Show", spout.DetailCommand, long)), item("Fail", nil, act("Fail", "o/fail")))
+			return list(item("Show", nil, act("Show", detailCommand, long)), item("Fail", nil, act("Fail", "o/fail")))
 		}},
 		"o/fail": {run: func([]string) spout.Outcome {
 			return spout.Outcome{Kind: spout.ShowDetail, Text: "broken", ExitCode: 1}
@@ -536,8 +542,13 @@ func TestNoResults(t *testing.T) {
 
 func TestNoRootCommands(t *testing.T) {
 	h := newHarness(t, map[string]fakeCommand{})
-	if h.m.top().kind != detailView || !strings.Contains(h.m.top().text, "/commands") {
+	if h.m.top().kind != detailView || !strings.Contains(h.m.top().doc.src, "/commands") {
 		t.Errorf("root = %#v", h.m.top())
+	}
+
+	reg := &spout.Registry{Commands: map[string]*spout.Command{}, Warnings: []string{"o/x: @spout.root \"x: unclosed quote, ignored"}}
+	if src := New(reg, "/commands").top().doc.src; !strings.Contains(src, "unclosed quote") {
+		t.Errorf("the warnings explain why there are no root commands:\n%s", src)
 	}
 }
 

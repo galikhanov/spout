@@ -84,7 +84,6 @@ type step struct {
 	docs      map[string]*document
 	hasDetail bool
 
-	text     string
 	doc      *document
 	exitCode int
 	scroll   int
@@ -145,7 +144,6 @@ type Executor func(ctx context.Context, name string, args []string) spout.Outcom
 
 // Model is the Bubble Tea model for a whole Spout session.
 type Model struct {
-	reg           *spout.Registry
 	execute       Executor
 	stack         []*step
 	input         textinput.Model
@@ -196,7 +194,6 @@ func New(reg *spout.Registry, dir string) *Model {
 	in.SetVirtualCursor(false)
 	in.Focus()
 	m := &Model{
-		reg: reg,
 		execute: func(ctx context.Context, name string, args []string) spout.Outcome {
 			return spout.Execute(ctx, reg, name, args)
 		},
@@ -228,8 +225,13 @@ func (m *Model) Message() string { return m.message }
 func rootStep(reg *spout.Registry, dir string) *step {
 	roots := reg.RootCommands()
 	if len(roots) == 0 {
+		// The warnings usually say why no command made it to the root List,
+		// and this Detail stands in for that List.
 		text := fmt.Sprintf("No root commands in %s.\n\nAdd a command folder there whose main file has a line containing @spout.root.", dir)
-		return &step{title: "Spout", kind: detailView, exitCode: 1, text: text, doc: newDocument(text, true)}
+		if len(reg.Warnings) > 0 {
+			text += "\n\nWarnings:\n\n" + strings.Join(reg.Warnings, "\n")
+		}
+		return &step{title: "Spout", kind: detailView, exitCode: 1, doc: newDocument(text, true)}
 	}
 	items := make([]spout.Item, len(roots))
 	for i, c := range roots {
@@ -254,7 +256,6 @@ func (m *Model) newStep(title, command string, args []string, out spout.Outcome)
 		s.hasDetail = slices.ContainsFunc(s.items, func(it spout.Item) bool { return it.Detail != "" })
 	default:
 		s.kind = detailView
-		s.text = out.Text
 		s.doc = newDocument(out.Text, out.ExitCode != 0)
 		s.exitCode = out.ExitCode
 	}

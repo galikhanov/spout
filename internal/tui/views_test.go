@@ -34,7 +34,7 @@ func gallery(release chan struct{}) map[string]fakeCommand {
 				force := act("Force quit "+name, "o/kill", name)
 				force.Confirm = true
 				return spout.Item{Kind: "proc", Title: name, Subtitle: "pid " + pid, Accessories: usage, Args: []string{name},
-					Actions: []spout.Action{act("Quit "+name, "o/kill", name), force, act("Copy PID", spout.CopyCommand, pid)}}
+					Actions: []spout.Action{act("Quit "+name, "o/kill", name), force, act("Copy PID", copyCommand, pid)}}
 			}
 			return list(
 				proc("Safari", "412", "12.5% CPU · 820 MB"),
@@ -43,7 +43,7 @@ func gallery(release chan struct{}) map[string]fakeCommand {
 				proc("a process with a very long name that will not fit on one line", "7", "0.1% CPU · 4 MB"),
 				spout.Item{Kind: "task", Title: "Refresh", Subtitle: "takes a moment", Actions: []spout.Action{act("Refresh", "o/slow")}},
 				spout.Item{Kind: "task", Title: "Fail on purpose", Actions: []spout.Action{act("Fail", "o/fail")}},
-				spout.Item{Kind: "task", Title: "Read the manual", Actions: []spout.Action{act("Read", spout.DetailCommand, long)}},
+				spout.Item{Kind: "task", Title: "Read the manual", Actions: []spout.Action{act("Read", detailCommand, long)}},
 			)
 		}},
 		"o/kill": {run: func(args []string) spout.Outcome {
@@ -58,9 +58,9 @@ func gallery(release chan struct{}) map[string]fakeCommand {
 		}},
 		"o/emoji": {root: true, run: func([]string) spout.Outcome {
 			return list(
-				spout.Item{Kind: "emoji", Title: "☀️  sun", Accessories: "☀️ ⚓️ ♌️", Actions: []spout.Action{act("Copy", spout.CopyCommand, "☀️")}},
-				spout.Item{Kind: "emoji", Title: "⚓️  anchor", Actions: []spout.Action{act("Copy", spout.CopyCommand, "⚓️")}},
-				spout.Item{Kind: "emoji", Title: "😀  grinning face", Actions: []spout.Action{act("Copy", spout.CopyCommand, "😀")}},
+				spout.Item{Kind: "emoji", Title: "☀️  sun", Accessories: "☀️ ⚓️ ♌️", Actions: []spout.Action{act("Copy", copyCommand, "☀️")}},
+				spout.Item{Kind: "emoji", Title: "⚓️  anchor", Actions: []spout.Action{act("Copy", copyCommand, "⚓️")}},
+				spout.Item{Kind: "emoji", Title: "😀  grinning face", Actions: []spout.Action{act("Copy", copyCommand, "😀")}},
 			)
 		}},
 		"o/empty": {root: true, run: func([]string) spout.Outcome { return list() }},
@@ -169,7 +169,7 @@ func runViewCase(t *testing.T, c viewCase) {
 	}
 	m := New(reg, "/commands")
 	m.execute = func(ctx context.Context, name string, args []string) spout.Outcome {
-		if name == spout.DetailCommand {
+		if name == detailCommand {
 			return fakeDetail(args)
 		}
 		return cmds[name].run(args)

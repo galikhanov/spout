@@ -181,7 +181,7 @@ Headers are read from the top of the `main` file, the header block. It ends at t
 | `@spout.action <kind> …` | Declares one action of a kind (see *Actions*). Repeat it for each action, in order. Every kind needs at least one. |
 | `@spout.output list\|detail\|toast\|hud` | Where Spout shows what the command prints, and so where it goes next. Defaults to `list` (see *Running a command*). |
 
-At startup Spout warns, on the root List, about the following. The declaration a warning is about is ignored:
+At startup Spout warns about the following on the root List or, when there are no root commands, in the Detail that says so. The declaration a warning is about is ignored:
 
 - unknown headers, and unknown or repeated `@spout.output` values; an unknown value is treated as `list`,
 - `@spout.root` declarations that are malformed, repeated, use an unknown flag or placeholders, or use `--confirm` without an action title; a malformed one leaves the command off the root List,

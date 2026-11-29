@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"image/color"
 	_ "image/gif"
 	_ "image/jpeg"
 	"image/png"
@@ -18,6 +17,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/ansi/kitty"
+	"golang.org/x/image/draw"
 )
 
 const (
@@ -125,56 +125,12 @@ func fitSize(img image.Rectangle, w, h int) image.Point {
 	return image.Pt(max(1, iw*h/ih), h)
 }
 
-// scale resizes img to size. Each new pixel is the average of the pixels it
-// covers, so shrinking a screenshot keeps thin lines and text as a blur
-// rather than dropping them.
-func scale(img image.Image, size image.Point) *image.NRGBA {
-	b := img.Bounds()
-	w, h := size.X, size.Y
-	dst := image.NewNRGBA(image.Rect(0, 0, w, h))
-	// at returns a pixel with its colour premultiplied by its alpha, 8 bits a
-	// channel, so averages weigh transparent pixels less. Reading the common
-	// decoded types straight from their bytes is several times faster than
-	// going through At.
-	var at func(x, y int) (r, g, b, a uint32)
-	switch src := img.(type) {
-	case *image.RGBA:
-		at = func(x, y int) (uint32, uint32, uint32, uint32) {
-			p := src.Pix[src.PixOffset(x, y):]
-			return uint32(p[0]), uint32(p[1]), uint32(p[2]), uint32(p[3])
-		}
-	case *image.NRGBA:
-		at = func(x, y int) (uint32, uint32, uint32, uint32) {
-			p := src.Pix[src.PixOffset(x, y):]
-			a := uint32(p[3])
-			return uint32(p[0]) * a / 255, uint32(p[1]) * a / 255, uint32(p[2]) * a / 255, a
-		}
-	default:
-		at = func(x, y int) (uint32, uint32, uint32, uint32) {
-			r, g, b, a := img.At(x, y).RGBA()
-			return r >> 8, g >> 8, b >> 8, a >> 8
-		}
-	}
-	for y := 0; y < h; y++ {
-		y0 := b.Min.Y + y*b.Dy()/h
-		y1 := max(b.Min.Y+(y+1)*b.Dy()/h, y0+1)
-		for x := 0; x < w; x++ {
-			x0 := b.Min.X + x*b.Dx()/w
-			x1 := max(b.Min.X+(x+1)*b.Dx()/w, x0+1)
-			var r, g, bl, a, n uint32
-			for sy := y0; sy < y1; sy++ {
-				for sx := x0; sx < x1; sx++ {
-					pr, pg, pb, pa := at(sx, sy)
-					r, g, bl, a, n = r+pr, g+pg, bl+pb, a+pa, n+1
-				}
-			}
-			c := color.NRGBA{A: uint8(a / n)}
-			if a > 0 {
-				c.R, c.G, c.B = uint8(r*255/a), uint8(g*255/a), uint8(bl*255/a)
-			}
-			dst.SetNRGBA(x, y, c)
-		}
-	}
+// scale resizes img to size. The bilinear kernel widens as it shrinks, so
+// each new pixel weighs every pixel it covers, and a shrunk screenshot keeps
+// thin lines and text as a blur rather than dropping them.
+func scale(img image.Image, size image.Point) *image.RGBA {
+	dst := image.NewRGBA(image.Rect(0, 0, size.X, size.Y))
+	draw.BiLinear.Scale(dst, dst.Bounds(), img, img.Bounds(), draw.Src, nil)
 	return dst
 }
 
@@ -294,9 +250,10 @@ func (p *picture) draw(cells image.Point, dark, color bool) []string {
 		if y >= size.Y {
 			return [3]uint32{bg, bg, bg}
 		}
-		c := img.NRGBAAt(x, y)
-		a := uint32(c.A)
-		mix := func(v uint8) uint32 { return (uint32(v)*a + bg*(255-a)) / 255 }
+		// The colour is premultiplied by its alpha, so the background
+		// shows through by what the alpha leaves.
+		c := img.RGBAAt(x, y)
+		mix := func(v uint8) uint32 { return uint32(v) + bg*(255-uint32(c.A))/255 }
 		return [3]uint32{mix(c.R), mix(c.G), mix(c.B)}
 	}
 	p.lines = make([]string, 0, (size.Y+1)/2)

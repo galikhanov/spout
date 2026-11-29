@@ -145,7 +145,7 @@ Spout checks the headers at startup and shows warnings on the root List: unknown
 - Each line has one column for each name its kind lists, in that order. A column named after a field is shown or searched; any other column is an argument, which only actions use.
 - One command can print several kinds, and one List can mix them. Kind names are local to the command that declares them.
 - Inside a column, `\t`, `\n` and `\\` are decoded, so escape real tabs and newlines. ANSI escapes are stripped from fields. Only `detail` keeps its line breaks; the other fields show them as spaces.
-- A line that does not match its kind (more or fewer columns than it declares, an empty title, an undeclared kind) turns the whole output into an error Detail.
+- A line that does not match its kind (more or fewer columns than it declares, an empty title, an undeclared kind) turns the whole output into an error Detail, which shows each such line and why it is not an Item.
 
 ## Actions
 

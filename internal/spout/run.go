@@ -17,31 +17,33 @@ type OutcomeKind int
 const (
 	// ShowList opens a List over Outcome.Items, which may be empty.
 	ShowList OutcomeKind = iota
-	// ShowDetail shows Outcome.Text: the Markdown a `@spout.output detail`
-	// command printed or, when Outcome.ExitCode is not 0, an error in plain
-	// text. Closing it exits with Outcome.ExitCode.
+	// ShowDetail opens a Detail showing Outcome.Text, Markdown.
 	ShowDetail
-	// Finish ends the chain. Outcome.Output, Toast or HUD, says how to show
-	// Outcome.Message, the command's result message.
-	Finish
+	// ShowError opens a Detail showing Outcome.Text, an error, as plain
+	// text, so that output quoted in it shows as it is.
+	ShowError
+	// ShowToast shows Outcome.Text in a Toast on the List the action was
+	// run from, after running that List's command again.
+	ShowToast
+	// ShowHUD closes Spout and shows Outcome.Text in a HUD.
+	ShowHUD
 	// Canceled means the run was stopped before the command finished.
 	Canceled
 )
 
 // Outcome is the result of running one command.
 type Outcome struct {
-	Kind     OutcomeKind
-	Items    []Item
-	Text     string
-	ExitCode int
-	Output   Output
-	Message  string
+	Kind  OutcomeKind
+	Items []Item
+	// Text is a Detail's Markdown, an error, or a Toast's or HUD's message.
+	Text string
 	// Dir is the folder of the command that printed Items or Text, which
 	// relative image paths in their Markdown are read from.
 	Dir string
 }
 
-const maxInvalidLinesShown = 10
+// maxBadLinesShown bounds the lines that are not Items an error shows.
+const maxBadLinesShown = 10
 
 // Execute runs the named command with args and interprets its result.
 // Canceling ctx kills the command.
@@ -74,43 +76,51 @@ func runCommand(ctx context.Context, cmd *Command, args []string) Outcome {
 		if msg := strings.TrimRight(stderr.String(), "\n"); msg != "" {
 			text += "\n\n" + msg
 		}
-		return Outcome{Kind: ShowDetail, Text: text, ExitCode: 1}
+		return Outcome{Kind: ShowError, Text: text}
 	}
 	switch cmd.Output {
-	case Toast, HUD:
-		return Outcome{Kind: Finish, Output: cmd.Output, Message: strings.TrimSpace(stdout.String())}
+	case Toast:
+		return Outcome{Kind: ShowToast, Text: strings.TrimSpace(stdout.String())}
+	case HUD:
+		return Outcome{Kind: ShowHUD, Text: strings.TrimSpace(stdout.String())}
 	case Detail:
 		if !utf8.Valid(stdout.Bytes()) {
 			return failure("%s printed binary data, which a Detail cannot show. To show an image, print Markdown that links to it, such as ![](/path/to/image.png).", cmd.Name)
 		}
 		return Outcome{Kind: ShowDetail, Text: strings.TrimRight(stdout.String(), "\n"), Dir: c.Dir}
 	}
-	items, invalid, undeclared := parseOutput(stdout.String(), cmd.Items)
-	if len(undeclared) > 0 {
-		var example strings.Builder
-		for _, n := range undeclared {
-			fmt.Fprintf(&example, "\n# @spout.item %s title\n# @spout.action %s \"Show\" spout/detail {title}", n, n)
-		}
-		text := fmt.Sprintf("%s printed Items of kinds it does not declare: %s\n\nDeclare each one and its actions in its header, for example:\n%s",
-			cmd.Name, strings.Join(undeclared, ", "), example.String())
-		return Outcome{Kind: ShowDetail, Text: text, ExitCode: 1}
-	}
-	if len(invalid) > 0 {
-		shown := invalid
-		if len(shown) > maxInvalidLinesShown {
-			shown = shown[:maxInvalidLinesShown]
-		}
-		var decls strings.Builder
-		for _, s := range cmd.Items {
-			fmt.Fprintf(&decls, "\n# @spout.item %s", s)
-		}
-		text := fmt.Sprintf("%s printed %d line(s) that are not Items:\n\n%s\n\nEach line must be the kind, then one column for each name its declaration lists, separated by tabs, with a non-empty title. Its kinds:\n%s",
-			cmd.Name, len(invalid), strings.Join(shown, "\n"), decls.String())
-		return Outcome{Kind: ShowDetail, Text: text, ExitCode: 1}
+	items, bad := parseOutput(stdout.String(), cmd.Items)
+	if len(bad) > 0 {
+		return failure("%s", badLinesText(cmd, bad))
 	}
 	return Outcome{Kind: ShowList, Items: items, Dir: c.Dir}
 }
 
+// badLinesText explains why the lines in bad, which cmd printed, are not
+// Items: each line with its reason, and the kinds cmd declares.
+func badLinesText(cmd *Command, bad []badLine) string {
+	var b strings.Builder
+	what := "a line that is not an Item"
+	if len(bad) > 1 {
+		what = fmt.Sprintf("%d lines that are not Items", len(bad))
+	}
+	fmt.Fprintf(&b, "%s printed %s:\n", cmd.Name, what)
+	for _, l := range bad[:min(len(bad), maxBadLinesShown)] {
+		fmt.Fprintf(&b, "\nLine %d: %v\n  %q\n", l.number, l.err, l.text)
+	}
+	if n := len(bad) - maxBadLinesShown; n > 0 {
+		fmt.Fprintf(&b, "\nand %d more.\n", n)
+	}
+	b.WriteString("\nEach line is the kind, then one column for each name its @spout.item lists, separated by tabs.")
+	if len(cmd.Items) > 0 {
+		b.WriteString(" Its kinds:\n")
+		for _, s := range cmd.Items {
+			fmt.Fprintf(&b, "\n# @spout.item %s", s)
+		}
+	}
+	return b.String()
+}
+
 func failure(format string, args ...any) Outcome {
-	return Outcome{Kind: ShowDetail, Text: fmt.Sprintf(format, args...), ExitCode: 1}
+	return Outcome{Kind: ShowError, Text: fmt.Sprintf(format, args...)}
 }

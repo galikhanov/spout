@@ -210,7 +210,7 @@ func processes(alive map[string]bool) map[string]fakeCommand {
 		}},
 		"o/kill": {run: func(args []string) spout.Outcome {
 			alive[args[0]] = false
-			return spout.Outcome{Kind: spout.Finish, Output: spout.Toast, Message: "Quit " + args[0]}
+			return spout.Outcome{Kind: spout.ShowToast, Text: "Quit " + args[0]}
 		}},
 	}
 }
@@ -278,7 +278,7 @@ func TestReturnFollowsItemThatMoved(t *testing.T) {
 		}},
 		"o/touch": {run: func([]string) spout.Outcome {
 			names = names[1:]
-			return spout.Outcome{Kind: spout.Finish, Output: spout.Toast}
+			return spout.Outcome{Kind: spout.ShowToast}
 		}},
 	})
 	h.press("enter")
@@ -366,7 +366,7 @@ func TestConfirmRoot(t *testing.T) {
 	h := newHarness(t, map[string]fakeCommand{
 		"o/trash": {root: true, confirm: true, actionTitle: "Empty the trash", run: func([]string) spout.Outcome {
 			emptied = true
-			return spout.Outcome{Kind: spout.Finish, Output: spout.HUD, Message: "Trash emptied"}
+			return spout.Outcome{Kind: spout.ShowHUD, Text: "Trash emptied"}
 		}},
 	})
 	h.press("enter")
@@ -468,7 +468,7 @@ func TestHideFinalQuitsWithMessage(t *testing.T) {
 			return list(item("Done", nil, act("Finish", "o/done")))
 		}},
 		"o/done": {run: func([]string) spout.Outcome {
-			return spout.Outcome{Kind: spout.Finish, Output: spout.HUD, Message: "All done"}
+			return spout.Outcome{Kind: spout.ShowHUD, Text: "All done"}
 		}},
 	})
 	h.press("enter", "enter")
@@ -484,7 +484,7 @@ func TestDetail(t *testing.T) {
 			return list(item("Show", nil, act("Show", detailCommand, long)), item("Fail", nil, act("Fail", "o/fail")))
 		}},
 		"o/fail": {run: func([]string) spout.Outcome {
-			return spout.Outcome{Kind: spout.ShowDetail, Text: "broken", ExitCode: 1}
+			return spout.Outcome{Kind: spout.ShowError, Text: "broken"}
 		}},
 	})
 	h.press("enter", "enter")
@@ -609,7 +609,7 @@ func TestDetailIsMarkdown(t *testing.T) {
 			return spout.Outcome{Kind: spout.ShowDetail, Text: "**bold** text\n\n- one\n- two"}
 		}},
 		"o/fail": {run: func([]string) spout.Outcome {
-			return spout.Outcome{Kind: spout.ShowDetail, ExitCode: 1, Text: "o/fail failed\n\n# @spout.item x title"}
+			return spout.Outcome{Kind: spout.ShowError, Text: "o/fail failed\n\n# @spout.item x title"}
 		}},
 	})
 	h.press("enter", "enter")

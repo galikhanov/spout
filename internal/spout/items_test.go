@@ -39,53 +39,50 @@ func TestParseLine(t *testing.T) {
 	cut := long[:maxDetailBytes-len("…")-1] + "…"
 	open := Action{Title: "Open", Command: "spout/open", Args: []string{"/Applications/Safari.app"}}
 	tests := []struct {
-		line       string
-		want       Item
-		undeclared string
-		ok         bool
+		line string
+		want Item
+		// err is part of the reason the line is not an Item, if it is not.
+		err string
 	}{
 		{"app\tSafari\t/Applications/Safari.app", Item{Kind: "app", Title: "Safari", Args: []string{"/Applications/Safari.app"},
-			Actions: []Action{open}}, "", true},
+			Actions: []Action{open}}, ""},
 		{"proc\tsleep\tpid 1\t1\t0% CPU\t1\tsleep", Item{Kind: "proc", Title: "sleep", Subtitle: "pid 1", Keywords: "1", Accessories: "0% CPU",
 			Args: []string{"1", "sleep"}, Actions: []Action{
 				{Title: "Quit sleep", Command: "o/kill", Args: []string{"1", "TERM"}},
 				{Title: "Copy pid 1", Command: "spout/copy-to-clipboard", Args: []string{"sleep"}},
-			}}, "", true},
+			}}, ""},
 		{"note\tline one\\nline two\\ttab\\\\n\tmsg", Item{Kind: "note", Title: "msg", Args: []string{"line one\nline two\ttab\\n"},
-			Actions: []Action{{Title: "Show", Command: "spout/detail", Args: []string{"line one\nline two\ttab\\n", "msg"}}}}, "", true},
+			Actions: []Action{{Title: "Show", Command: "spout/detail", Args: []string{"line one\nline two\ttab\\n", "msg"}}}}, ""},
 		{"note\t\t\x1b[2mdim\x1b[0m two\\nlines", Item{Kind: "note", Title: "dim two lines", Args: []string{""},
-			Actions: []Action{{Title: "Show", Command: "spout/detail", Args: []string{"", "dim two lines"}}}}, "", true},
+			Actions: []Action{{Title: "Show", Command: "spout/detail", Args: []string{"", "dim two lines"}}}}, ""},
 		{"doc\tREADME\t# Title\r\\n\\n\x1b[1mbold\x1b[0m\\tcell  ", Item{Kind: "doc", Title: "README", Detail: "# Title\n\nbold\tcell",
-			Actions: []Action{{Title: "Show", Command: "spout/detail", Args: []string{"# Title\n\nbold\tcell"}}}}, "", true},
+			Actions: []Action{{Title: "Show", Command: "spout/detail", Args: []string{"# Title\n\nbold\tcell"}}}}, ""},
 		{"doc\tlong\t" + long, Item{Kind: "doc", Title: "long", Detail: cut,
-			Actions: []Action{{Title: "Show", Command: "spout/detail", Args: []string{cut}}}}, "", true},
-		{"proc\tsleep\tpid 1\t1\t0%\t1", Item{}, "", false},                 // one column short
-		{"app\tSafari\t/Applications/Safari.app\textra", Item{}, "", false}, // one column too many
-		{"app\tSafari", Item{}, "", false},
-		{"app\t\t/x", Item{}, "", false},
-		{"other\tx", Item{}, "other", false},
-		{"no tabs here", Item{}, "", false},
-		{"\ttitle\targ", Item{}, "", false},
+			Actions: []Action{{Title: "Show", Command: "spout/detail", Args: []string{cut}}}}, ""},
+		{"proc\tsleep\tpid 1\t1\t0%\t1", Item{}, "it has 5 columns after the kind, but @spout.item proc title subtitle keywords accessories pid name declares 6"},
+		{"app\tSafari\t/Applications/Safari.app\textra", Item{}, "it has 3 columns after the kind, but @spout.item app title path declares 2"},
+		{"app\tSafari", Item{}, "declares 2"},
+		{"app\t\t/x", Item{}, "its title is empty"},
+		{"other\tx", Item{}, `kind "other" is not declared`},
+		{"no tabs here", Item{}, "it has no tab"},
+		{"\ttitle\targ", Item{}, `kind "" is not declared`},
 	}
 	for _, tt := range tests {
-		got, undeclared, ok := parseLine(tt.line, specs)
-		if ok != tt.ok || undeclared != tt.undeclared || !reflect.DeepEqual(got, tt.want) {
-			t.Errorf("parseLine(%q) = %#v, %q, %v; want %#v, %q, %v", tt.line, got, undeclared, ok, tt.want, tt.undeclared, tt.ok)
+		got, err := parseLine(tt.line, specs)
+		if (err == nil) != (tt.err == "") || (err != nil && !strings.Contains(err.Error(), tt.err)) || !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("parseLine(%q) = %#v, %v; want %#v, %q", tt.line, got, err, tt.want, tt.err)
 		}
 	}
 }
 
 func TestParseOutput(t *testing.T) {
 	specs := []ItemSpec{{Kind: "a", Columns: []string{"title", "x"}, Actions: []ActionSpec{action(t, "Show", "spout/detail", "{x}")}}}
-	items, invalid, undeclared := parseOutput("a\tA\t\r\n\n  \na\tB\tx\nb\tB\nb\tC\nSwitched to branch main\n", specs)
+	items, bad := parseOutput("a\tA\t\r\n\n  \na\tB\tx\nb\tB\nSwitched to branch main\n", specs)
 	if len(items) != 2 || items[0].Kind != "a" || items[1].Args[0] != "x" {
 		t.Errorf("items = %#v", items)
 	}
-	if !reflect.DeepEqual(invalid, []string{"Switched to branch main"}) {
-		t.Errorf("invalid = %#v", invalid)
-	}
-	if !reflect.DeepEqual(undeclared, []string{"b"}) {
-		t.Errorf("undeclared = %#v", undeclared)
+	if len(bad) != 2 || bad[0].number != 5 || bad[0].text != "b\tB" || bad[1].number != 6 || bad[1].text != "Switched to branch main" {
+		t.Errorf("bad = %#v", bad)
 	}
 }
 

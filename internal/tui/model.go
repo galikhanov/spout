@@ -245,8 +245,8 @@ func rootStep(reg *spout.Registry, dir string) *step {
 	return s
 }
 
-// newStep turns the outcome of running command into a view titled title. A
-// Detail shows Markdown, or an error as plain text.
+// newStep turns the outcome of running command, a List, Detail or error,
+// into a view titled title. A Detail shows Markdown, and an error plain text.
 func (m *Model) newStep(title, command string, args []string, out spout.Outcome) *step {
 	s := &step{title: title, command: command, args: args}
 	switch out.Kind {
@@ -257,10 +257,13 @@ func (m *Model) newStep(title, command string, args []string, out spout.Outcome)
 		s.docs = map[string]*document{}
 		s.dir = out.Dir
 		s.hasDetail = slices.ContainsFunc(s.items, func(it spout.Item) bool { return it.Detail != "" })
+	case spout.ShowDetail:
+		s.kind = detailView
+		s.doc = newDocument(out.Text, false, out.Dir)
 	default:
 		s.kind = detailView
-		s.doc = newDocument(out.Text, out.ExitCode != 0, out.Dir)
-		s.exitCode = out.ExitCode
+		s.doc = newDocument(out.Text, true, "")
+		s.exitCode = 1
 	}
 	return s
 }
@@ -700,24 +703,24 @@ func (m *Model) finish(r *running, out spout.Outcome) tea.Cmd {
 		m.replaceTop(out)
 		return m.showToast(r.message)
 	}
-	if out.Kind != spout.Finish {
-		m.leave()
-		m.stack = append(m.stack, m.newStep(r.picked.Title, r.name, r.args, out))
-		m.enter()
-		return nil
-	}
-	if out.Output != spout.Toast {
-		m.message = out.Message
+	switch out.Kind {
+	case spout.ShowHUD:
+		m.message = out.Text
 		m.exitCode = 0
 		return tea.Quit
+	case spout.ShowToast:
+		// The action ran from the top List, which stays and runs again.
+		m.enter()
+		t := m.top()
+		if t.command == "" {
+			return m.showToast(out.Text)
+		}
+		return m.start(&running{kind: rerunRun, name: t.command, message: out.Text}, t.command, t.args)
 	}
-	// The action ran from the top List, which stays and runs again.
+	m.leave()
+	m.stack = append(m.stack, m.newStep(r.picked.Title, r.name, r.args, out))
 	m.enter()
-	t := m.top()
-	if t.command == "" {
-		return m.showToast(out.Message)
-	}
-	return m.start(&running{kind: rerunRun, name: t.command, message: out.Message}, t.command, t.args)
+	return nil
 }
 
 // replaceTop swaps the top view for the re-run result of its command, keeping

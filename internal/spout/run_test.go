@@ -49,12 +49,15 @@ func TestExecute(t *testing.T) {
 		t.Errorf("items: %#v", out)
 	}
 
-	if out := Execute(ctx, reg, "t/undeclared", nil); out.Kind != ShowDetail || out.ExitCode != 1 ||
-		!strings.Contains(out.Text, "does not declare: other\n") || !strings.Contains(out.Text, "# @spout.item other title") {
+	if out := Execute(ctx, reg, "t/undeclared", nil); out.Kind != ShowError ||
+		!strings.Contains(out.Text, "printed 2 lines that are not Items") ||
+		!strings.Contains(out.Text, "Line 2: kind \"other\" is not declared with @spout.item\n  \"other\\tb\"") ||
+		!strings.Contains(out.Text, "# @spout.item note title") {
 		t.Errorf("undeclared: %#v", out)
 	}
 
-	if out := Execute(ctx, reg, "t/short", nil); out.Kind != ShowDetail || !strings.Contains(out.Text, "# @spout.item note title subtitle") {
+	if out := Execute(ctx, reg, "t/short", nil); out.Kind != ShowError || !strings.Contains(out.Text, "printed a line that is not an Item") ||
+		!strings.Contains(out.Text, "Line 1: it has 1 columns after the kind, but @spout.item note title subtitle declares 2") {
 		t.Errorf("short line: %#v", out)
 	}
 
@@ -62,11 +65,11 @@ func TestExecute(t *testing.T) {
 		t.Errorf("empty: %#v", out)
 	}
 
-	if out := Execute(ctx, reg, "t/noisy", nil); out.Kind != ShowDetail || out.ExitCode != 1 || !strings.Contains(out.Text, "Switched to branch") {
+	if out := Execute(ctx, reg, "t/noisy", nil); out.Kind != ShowError || !strings.Contains(out.Text, "Switched to branch") {
 		t.Errorf("noisy: %#v", out)
 	}
 
-	if out := Execute(ctx, reg, "t/readme", []string{"sleep"}); out.Kind != ShowDetail || out.ExitCode != 0 || out.Text != "About sleep" {
+	if out := Execute(ctx, reg, "t/readme", []string{"sleep"}); out.Kind != ShowDetail || out.Text != "About sleep" {
 		t.Errorf("detail: %#v", out)
 	}
 
@@ -83,15 +86,15 @@ func TestExecute(t *testing.T) {
 	if err := os.WriteFile(png, buf.Bytes(), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if out := Execute(ctx, reg, "t/image", []string{png}); out.Kind != ShowDetail || out.ExitCode != 1 || !strings.Contains(out.Text, "![](/path/to/image.png)") {
+	if out := Execute(ctx, reg, "t/image", []string{png}); out.Kind != ShowError || !strings.Contains(out.Text, "![](/path/to/image.png)") {
 		t.Errorf("a Detail that prints binary data is an error that says how to show an image: %#v", out)
 	}
 
-	if out := Execute(ctx, reg, "t/broken", nil); out.Kind != ShowDetail || !strings.Contains(out.Text, "exit status 3") || !strings.Contains(out.Text, "oops") {
+	if out := Execute(ctx, reg, "t/broken", nil); out.Kind != ShowError || !strings.Contains(out.Text, "exit status 3") || !strings.Contains(out.Text, "oops") {
 		t.Errorf("broken: %#v", out)
 	}
 
-	if out := Execute(ctx, reg, "t/own-data", nil); out.Kind != Finish || out.Message != "from my folder" {
+	if out := Execute(ctx, reg, "t/own-data", nil); out.Kind != ShowHUD || out.Text != "from my folder" {
 		t.Errorf("a command runs in its own folder: %#v", out)
 	}
 
@@ -99,19 +102,19 @@ func TestExecute(t *testing.T) {
 		t.Errorf("a Detail's images are read from its command's folder, Dir = %q", out.Dir)
 	}
 
-	if out := Execute(ctx, reg, "t/done", nil); out.Kind != Finish || out.Output != Toast || out.Message != "Killed it" {
+	if out := Execute(ctx, reg, "t/done", nil); out.Kind != ShowToast || out.Text != "Killed it" {
 		t.Errorf("done: %#v", out)
 	}
 
-	if out := Execute(ctx, reg, "t/quiet", nil); out.Kind != Finish || out.Output != HUD || out.Message != "" {
+	if out := Execute(ctx, reg, "t/quiet", nil); out.Kind != ShowHUD || out.Text != "" {
 		t.Errorf("quiet: %#v", out)
 	}
 
-	if out := Execute(ctx, reg, "t/stdin", nil); out.Kind != Finish {
+	if out := Execute(ctx, reg, "t/stdin", nil); out.Kind != ShowHUD {
 		t.Errorf("stdin should be empty: %#v", out)
 	}
 
-	if out := Execute(ctx, reg, "t/missing", nil); out.Kind != ShowDetail || out.Text != "no command t/missing" {
+	if out := Execute(ctx, reg, "t/missing", nil); out.Kind != ShowError || out.Text != "no command t/missing" {
 		t.Errorf("missing: %#v", out)
 	}
 
@@ -135,10 +138,10 @@ func TestBuiltins(t *testing.T) {
 	if out := Execute(ctx, reg, "spout/detail", []string{"a", "b c"}); out.Kind != ShowDetail || out.Text != "a\nb c" {
 		t.Errorf("detail: %#v", out)
 	}
-	if out := Execute(ctx, reg, "spout/open", nil); out.Kind != ShowDetail || out.ExitCode != 1 || !strings.Contains(out.Text, "needs a target") {
+	if out := Execute(ctx, reg, "spout/open", nil); out.Kind != ShowError || !strings.Contains(out.Text, "needs a target") {
 		t.Errorf("open without target: %#v", out)
 	}
-	if out := Execute(ctx, reg, "spout/copy-to-clipboard", nil); out.Kind != ShowDetail || out.ExitCode != 1 || !strings.Contains(out.Text, "needs a text") {
+	if out := Execute(ctx, reg, "spout/copy-to-clipboard", nil); out.Kind != ShowError || !strings.Contains(out.Text, "needs a text") {
 		t.Errorf("copy without text: %#v", out)
 	}
 	if c := reg.Commands["spout/open"]; c == nil || c.Output != HUD {

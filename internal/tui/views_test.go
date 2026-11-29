@@ -47,14 +47,14 @@ func gallery(release chan struct{}) map[string]fakeCommand {
 			)
 		}},
 		"o/kill": {run: func(args []string) spout.Outcome {
-			return spout.Outcome{Kind: spout.Finish, Output: spout.Toast, Message: "Quit " + args[0] + " (68453)"}
+			return spout.Outcome{Kind: spout.ShowToast, Text: "Quit " + args[0] + " (68453)"}
 		}},
 		"o/slow": {run: func([]string) spout.Outcome {
 			<-release
 			return list()
 		}},
 		"o/fail": {run: func([]string) spout.Outcome {
-			return spout.Outcome{Kind: spout.ShowDetail, ExitCode: 1, Text: "o/fail failed: exit status 3\n\nsomething went wrong on purpose"}
+			return spout.Outcome{Kind: spout.ShowError, Text: "o/fail failed: exit status 3\n\nsomething went wrong on purpose"}
 		}},
 		"o/emoji": {root: true, run: func([]string) spout.Outcome {
 			return list(

@@ -1,6 +1,8 @@
 package spout
 
 import (
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -126,24 +128,23 @@ func detailField(s string) string {
 	return s[:cut] + "…"
 }
 
-// parseLine reads one output line against the producer's kinds. It returns
-// the kind it names when that kind is not declared, and ok=false when the
-// line is not an Item.
-func parseLine(line string, specs []ItemSpec) (it Item, undeclared string, ok bool) {
+// parseLine reads one output line against the producer's kinds. The error
+// says why a line is not an Item.
+func parseLine(line string, specs []ItemSpec) (Item, error) {
 	cols := strings.Split(line, "\t")
-	if len(cols) < 2 || cols[0] == "" {
-		return Item{}, "", false
+	if len(cols) < 2 {
+		return Item{}, errors.New("it has no tab")
 	}
-	kind := decode(cols[0])
+	kind := cols[0]
 	i := slices.IndexFunc(specs, func(s ItemSpec) bool { return s.Kind == kind })
 	if i < 0 {
-		return Item{}, kind, false
+		return Item{}, fmt.Errorf("kind %q is not declared with @spout.item", kind)
 	}
 	spec := specs[i]
-	if len(cols)-1 != len(spec.Columns) {
-		return Item{}, "", false
+	if n := len(cols) - 1; n != len(spec.Columns) {
+		return Item{}, fmt.Errorf("it has %d columns after the kind, but @spout.item %s declares %d", n, spec, len(spec.Columns))
 	}
-	it.Kind = kind
+	it := Item{Kind: kind}
 	values := make([]string, len(spec.Columns))
 	for j, name := range spec.Columns {
 		v := decode(cols[1+j])
@@ -169,37 +170,37 @@ func parseLine(line string, specs []ItemSpec) (it Item, undeclared string, ok bo
 		values[j] = v
 	}
 	if it.Title == "" {
-		return Item{}, "", false
+		return Item{}, errors.New("its title is empty")
 	}
 	for _, a := range spec.Actions {
 		it.Actions = append(it.Actions, a.fill(spec, values))
 	}
-	return it, "", true
+	return it, nil
 }
 
-// parseOutput splits command output into Items. Blank lines are skipped.
-// Lines of a kind missing from specs are reported in undeclared, by kind and
-// in order of first use; any other line that is not an Item is returned in
-// invalid.
-func parseOutput(out string, specs []ItemSpec) (items []Item, invalid, undeclared []string) {
-	for _, line := range strings.Split(out, "\n") {
+// badLine is an output line that is not an Item, and why.
+type badLine struct {
+	number int
+	text   string
+	err    error
+}
+
+// parseOutput splits command output into Items, skipping blank lines, and
+// returns the lines that are not Items.
+func parseOutput(out string, specs []ItemSpec) (items []Item, bad []badLine) {
+	for i, line := range strings.Split(out, "\n") {
 		line = strings.TrimSuffix(line, "\r")
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		it, missing, ok := parseLine(line, specs)
-		switch {
-		case ok:
-			items = append(items, it)
-		case missing != "":
-			if !slices.Contains(undeclared, missing) {
-				undeclared = append(undeclared, missing)
-			}
-		default:
-			invalid = append(invalid, line)
+		it, err := parseLine(line, specs)
+		if err != nil {
+			bad = append(bad, badLine{i + 1, line, err})
+			continue
 		}
+		items = append(items, it)
 	}
-	return items, invalid, undeclared
+	return items, bad
 }
 
 // decode turns the escapes \t, \n and \\ into the characters they stand for.

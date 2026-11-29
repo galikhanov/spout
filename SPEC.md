@@ -200,10 +200,9 @@ Spout runs the command's `main` file in the command's folder, with its arguments
 | 0 | `toast`, `hud` | anything | The trimmed stdout is the result message (see *Toast and HUD*). |
 | 0 | `detail` | text | A Detail showing stdout as Markdown, without its trailing newlines (see *Detail*). |
 | 0 | `detail` | binary data, such as an image | Detail explaining that an image is shown with Markdown, such as `![](/path/to/image.png)`. |
-| 0 | `list` | Items only, all of declared kinds | A List of those Items. |
-| 0 | `list` | Items of kinds it does not declare | Detail listing the undeclared kinds. |
+| 0 | `list` | Items only | A List of those Items. |
 | 0 | `list` | empty | A List showing the EmptyView "No results". |
-| 0 | `list` | any other line that is not an Item (see *Items*) | Detail showing the offending output. |
+| 0 | `list` | any line that is not an Item (see *Items*) | Detail showing the first 10 such lines, each with its line number and the reason it is not an Item. |
 | ≠ 0 | any | anything | Detail showing stderr and the exit code. |
 
 If an action runs a command that does not exist, Spout shows a Detail with `no command <name>`.

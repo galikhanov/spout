@@ -141,7 +141,7 @@ func TestBuiltins(t *testing.T) {
 	if out := Execute(ctx, reg, "spout/open", nil); out.Kind != ShowError || !strings.Contains(out.Text, "needs a target") {
 		t.Errorf("open without target: %#v", out)
 	}
-	if out := Execute(ctx, reg, "spout/copy-to-clipboard", nil); out.Kind != ShowError || !strings.Contains(out.Text, "needs a text") {
+	if out := Execute(ctx, reg, "spout/copy", nil); out.Kind != ShowError || !strings.Contains(out.Text, "needs a text") {
 		t.Errorf("copy without text: %#v", out)
 	}
 	if c := reg.Commands["spout/open"]; c == nil || c.Output != HUD {

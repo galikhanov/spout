@@ -3,7 +3,7 @@
 # Copies a file to the clipboard. Argument: the file's path.
 # Images are copied as image data, so they paste into chats and editors; other
 # files are copied as a file, so they paste into a file manager.
-[ -n "$1" ] || { echo "spout/copy-file-to-clipboard needs a path argument" >&2; exit 1; }
+[ -n "$1" ] || { echo "spout/copy-file needs a path argument" >&2; exit 1; }
 [ -f "$1" ] || { echo "no file $1" >&2; exit 1; }
 if [ "$(uname)" = Darwin ]; then
   case $1 in

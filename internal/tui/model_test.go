@@ -78,7 +78,7 @@ func newHarness(t *testing.T, cmds map[string]fakeCommand) *harness {
 // The built-ins the fake commands' actions run.
 const (
 	detailCommand = "spout/detail"
-	copyCommand   = "spout/copy-to-clipboard"
+	copyCommand   = "spout/copy"
 )
 
 // fakeDetail stands in for the spout/detail built-in, which the test
@@ -392,6 +392,19 @@ func TestCtrlEnterWithoutSecondAction(t *testing.T) {
 	h.press("enter", "ctrl+enter")
 	if h.m.run != nil || h.breadcrumb() != "Spout › o/list" {
 		t.Errorf("Ctrl-Enter does nothing without a second action, breadcrumb = %q", h.breadcrumb())
+	}
+}
+
+func TestItemWithoutActions(t *testing.T) {
+	h := newHarness(t, map[string]fakeCommand{
+		"o/list": {root: true, run: func([]string) spout.Outcome { return list(item("just shown", nil)) }},
+	})
+	h.press("enter", "enter", "ctrl+enter", "ctrl+k")
+	if h.m.run != nil || h.breadcrumb() != "Spout › o/list" || h.m.top().overlay != noOverlay {
+		t.Errorf("an Item without actions does nothing, breadcrumb = %q", h.breadcrumb())
+	}
+	if hints := h.m.hints(h.m.top()); len(hints) != 1 || hints[0][0] != "esc" {
+		t.Errorf("only the Esc hint is shown: %q", hints)
 	}
 }
 

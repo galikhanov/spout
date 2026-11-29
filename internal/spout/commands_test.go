@@ -3,8 +3,8 @@ package spout
 import (
 	"fmt"
 	"os"
-	"reflect"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -94,7 +94,8 @@ func TestDiscover(t *testing.T) {
 		t.Errorf("jane/apps = %#v", apps)
 	}
 	pr := reg.Commands["jane/gh-pr"]
-	if pr == nil || len(pr.Items) != 1 || pr.Kind("pr") == nil || len(pr.Kind("pr").Actions) != 3 {
+	if pr == nil || len(pr.Items) != 2 || pr.Kind("pr") == nil || len(pr.Kind("pr").Actions) != 3 ||
+		pr.Kind("lonely") == nil || len(pr.Kind("lonely").Actions) != 0 {
 		t.Fatalf("jane/gh-pr = %#v", pr)
 	}
 	if a := pr.Kind("pr").Actions[0]; !a.Confirm || a.Command != "jane/gh-close" || len(a.Args) != 2 {
@@ -135,7 +136,7 @@ func TestDiscover(t *testing.T) {
 	if c := reg.Commands["jane/wordy"]; c == nil || c.Output != Detail || len(c.Items) != 0 {
 		t.Errorf("jane/wordy = %#v", c)
 	}
-	for _, b := range []string{"spout/open", "spout/copy-to-clipboard", "spout/copy-file-to-clipboard", "spout/reveal", "spout/detail"} {
+	for _, b := range []string{"spout/open", "spout/copy", "spout/copy-file", "spout/reveal", "spout/detail"} {
 		if reg.Commands[b] == nil {
 			t.Errorf("built-in %s is missing", b)
 		}
@@ -154,7 +155,6 @@ func TestDiscover(t *testing.T) {
 		`@spout.item odd: "Colour" is not a column name`,
 		"@spout.item pr: no action uses column author, which is not a field",
 		`@spout.item "Bad title" must start with a kind name`,
-		"@spout.item lonely has no @spout.action",
 		"no @spout.item ghost",
 		"unknown flag --loud",
 		"needs a title and a command",
@@ -221,11 +221,15 @@ func TestHeaderBlock(t *testing.T) {
 	dir := t.TempDir()
 	writeScript(t, dir, "o/long/main.sh", strings.Repeat("# a comment\n\n", 30)+"// @spout.root Long\n")
 	writeScript(t, dir, "o/late/main.sh", "# @spout.output hud\necho hi\n# @spout.root\n")
+	writeScript(t, dir, "o/block/main.c", "/* @spout.root \"Block Comment\" */\n/* @spout.output hud */\nint main() {}\n")
 	reg, _ := Discover(dir)
 	if c := reg.Commands["o/long"]; !c.Root || c.Title != "Long" {
 		t.Errorf("headers after many comment lines are read: %#v", c)
 	}
 	if reg.Commands["o/late"].Root {
 		t.Error("a header after the first line of code should be ignored")
+	}
+	if c := reg.Commands["o/block"]; !c.Root || c.Title != "Block Comment" || c.Output != HUD {
+		t.Errorf("the */ that closes a one-line comment is not part of the value: %#v", c)
 	}
 }

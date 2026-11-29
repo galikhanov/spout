@@ -22,7 +22,7 @@ example/demo  ──Pick a color──▶  example/demo-colors  ──Show──
 # @spout.item snippet title text
 # @spout.item colors title subtitle
 # @spout.action message "Show" spout/detail {markdown}
-# @spout.action snippet "Copy" spout/copy-to-clipboard {text}
+# @spout.action snippet "Copy" spout/copy {text}
 # @spout.action colors "Pick a color" example/demo-colors
 # The image's path is absolute, because spout/detail, not this command,
 # prints the Markdown.
@@ -39,7 +39,7 @@ printf 'colors\tPick a color\tred, green or blue\n'
 #!/bin/sh
 # @spout.item color title
 # @spout.action color "Show" spout/detail "You picked {title}."
-# @spout.action color "Copy {title}" spout/copy-to-clipboard {title}
+# @spout.action color "Copy {title}" spout/copy {title}
 for c in red green blue; do
   printf 'color\t%s\n' "$c"
 done
@@ -60,8 +60,8 @@ example/process-list  ──Quit sleep──▶  example/process-kill
 # @spout.item process title subtitle keywords accessories pid path
 # @spout.action process "Quit {title}" example/process-kill {pid} TERM {title}
 # @spout.action process --confirm "Force quit {title}" example/process-kill {pid} KILL {title}
-# @spout.action process "Copy PID" spout/copy-to-clipboard {pid}
-# @spout.action process "Copy path" spout/copy-to-clipboard {path}
+# @spout.action process "Copy PID" spout/copy {pid}
+# @spout.action process "Copy path" spout/copy {path}
 printf 'process\t%s\tpid %s\t%s\t%s\t%s\t%s\n' "$name" "$pid" "$pid" "$usage" "$pid" "$path"
 ```
 
@@ -169,13 +169,13 @@ screenshot<TAB>Screenshot 2026-11-27 at 14.59.25<TAB>~/screenshots<TAB>221 KB<TA
 
 ### Headers
 
-Headers are read from the top of the `main` file, the header block. It ends at the first line that is not blank, not a comment (starting with `#`, `//`, `--`, `;`, `/*` or `*`) and does not contain `@spout.`. In the block, any line that contains `@spout.<key>` followed by an optional value is a header. The comment syntax around it does not matter.
+Headers are read from the top of the `main` file, the header block. It ends at the first line that is not blank, not a comment (starting with `#`, `//`, `--`, `;`, `/*` or `*`) and does not contain `@spout.`. In the block, any line that contains `@spout.<key>` followed by an optional value is a header. The comment syntax around it does not matter, and a `*/` that ends the line is not part of the value.
 
 | Header | Meaning |
 |---|---|
 | `@spout.root [--confirm] [<title>]` | Lists the command on the root List, as an Item titled `<title>`, and runs it from there with no arguments. The title defaults to the command name. Its one action is **Open** when the command opens a view and **Run** when it is final. The value is split into words like an `@spout.action` value, so a title with spaces is quoted; the title is plain text, with no placeholders. `--confirm` works as it does there, and the Alert asks with the title, so a confirmed command's title reads as a question, such as "Empty Trash". |
 | `@spout.item <kind> <column>…` | Declares one kind of Item this command prints: its name and the names of its columns, in order. Kind and column names use `a-z`, `0-9` and `-`, and `title` is required. Repeat the header for each kind. Required when the command's output is `list`, and not allowed otherwise. |
-| `@spout.action <kind> …` | Declares one action of a kind (see *Actions*). Repeat it for each action, in order. Every kind needs at least one. |
+| `@spout.action <kind> …` | Declares one action of a kind (see *Actions*). Repeat it for each action, in order. A kind with no actions shows its Items, and Enter does nothing on them. |
 | `@spout.output list\|detail\|toast\|hud` | Where Spout shows what the command prints, and so where it goes next. Defaults to `list` (see *Running a command*). |
 
 At startup Spout warns about the following on the root List or, when there are no root commands, in the Detail that says so. The declaration a warning is about is ignored:
@@ -185,7 +185,6 @@ At startup Spout warns about the following on the root List or, when there are n
 - `@spout.item` declarations that are malformed, repeat a kind or a column, or leave out `title`,
 - argument columns that no action of their kind uses, which usually means a misspelt field name,
 - `@spout.action` declarations that are malformed, name an undeclared kind, use an unknown flag, or use a column their kind does not declare,
-- kinds with no action, which are dropped,
 - `list` commands that declare no kinds, and commands of any other output that declare some,
 - any command an action runs that is not installed.
 
@@ -308,8 +307,8 @@ Built-ins are ordinary commands of the `spout` owner, written in shell like any 
 | Command | Does | Header |
 |---|---|---|
 | `spout/open <target>` | Opens a file, app or URL with `open` on macOS or `xdg-open` on Linux. | `@spout.output hud` |
-| `spout/copy-to-clipboard <text>` | Copies the text with `pbcopy`, `wl-copy` or `xclip`, falling back to OSC 52. Its message is "Copied to the clipboard". | `@spout.output hud` |
-| `spout/copy-file-to-clipboard <path>` | Copies a file. Images (PNG, JPEG, GIF, TIFF on macOS; any `image/*` type on Linux) are copied as image data, so they paste into chats and editors; other files are copied as a file. Uses AppleScript on macOS and `wl-copy` or `xclip` on Linux. Its message is "Copied to the clipboard". | `@spout.output hud` |
+| `spout/copy <text>` | Copies the text with `pbcopy`, `wl-copy` or `xclip`, falling back to OSC 52. Its message is "Copied to the clipboard". | `@spout.output hud` |
+| `spout/copy-file <path>` | Copies a file. Images (PNG, JPEG, GIF, TIFF on macOS; any `image/*` type on Linux) are copied as image data, so they paste into chats and editors; other files are copied as a file. Uses AppleScript on macOS and `wl-copy` or `xclip` on Linux. Its message is "Copied to the clipboard". | `@spout.output hud` |
 | `spout/reveal <path>` | Shows a file or folder selected in the file manager: `open -R` on macOS, the `org.freedesktop.FileManager1` D-Bus interface on Linux, falling back to opening the folder that holds it. | `@spout.output hud` |
 | `spout/detail <text>…` | Shows its arguments, one per line, in a Detail. They are Markdown, like any Detail. | `@spout.output detail` |
 

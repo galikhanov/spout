@@ -63,7 +63,7 @@ The headers declare which kinds of Item the command prints, which columns each k
 # @spout.root Applications
 # @spout.item app title path
 # @spout.action app "Open {title}" spout/open {path}
-# @spout.action app "Copy path" spout/copy-to-clipboard {path}
+# @spout.action app "Copy path" spout/copy {path}
 mdfind "kMDItemContentType == com.apple.application-bundle" | while IFS= read -r p; do
   printf 'app\t%s\t%s\n' "$(basename "$p" .app)" "$p"
 done
@@ -92,7 +92,7 @@ printf 'colors\tPick a color\tred, green or blue\n'
 #!/bin/sh
 # @spout.item color title
 # @spout.action color "Show" spout/detail "You picked {title}."
-# @spout.action color "Copy {title}" spout/copy-to-clipboard {title}
+# @spout.action color "Copy {title}" spout/copy {title}
 for c in red green blue; do
   printf 'color\t%s\n' "$c"
 done
@@ -110,7 +110,7 @@ done
 
 ## Headers
 
-Headers sit in the comment block at the top of the `main` file, so any language works. A header is any line there that contains `@spout.<key>`, whatever comment syntax surrounds it (`#`, `//`, `--`, `;`, `/*` or `*`). The block ends at the first line of code.
+Headers sit in the comment block at the top of the `main` file, so any language works. A header is any line there that contains `@spout.<key>`, whatever comment syntax surrounds it (`#`, `//`, `--`, `;`, `/*` or `*`; a closing `*/` is not part of the value). The block ends at the first line of code.
 
 | Header | Meaning |
 |---|---|
@@ -130,7 +130,7 @@ Headers sit in the comment block at the top of the `main` file, so any language 
 
 `toast` and `hud` commands are *final*: they finish the chain. Only `list` commands declare `@spout.item`.
 
-Spout checks the headers at startup and shows warnings on the root List: unknown headers, malformed declarations, kinds without actions, placeholders a kind does not declare, argument columns no action uses, and actions that run a command which is not installed.
+Spout checks the headers at startup and shows warnings on the root List: unknown headers, malformed declarations, placeholders a kind does not declare, argument columns no action uses, and actions that run a command which is not installed.
 
 ## Items
 
@@ -205,7 +205,7 @@ Built-ins are ordinary shell commands of the `spout` owner, shipped inside the b
 | Command | Does |
 |---|---|
 | `spout/open <target>` | Opens a file, app or URL with `open` or `xdg-open`. Output `hud`. |
-| `spout/copy-to-clipboard <text>` | Copies the text, with OSC 52 as a fallback. Output `hud`. |
-| `spout/copy-file-to-clipboard <path>` | Copies a file: images as image data, other files as a file. Output `hud`. |
+| `spout/copy <text>` | Copies the text, with OSC 52 as a fallback. Output `hud`. |
+| `spout/copy-file <path>` | Copies a file: images as image data, other files as a file. Output `hud`. |
 | `spout/reveal <path>` | Shows a file selected in Finder or the Linux file manager. Output `hud`. |
 | `spout/detail <text>…` | Shows its arguments, one per line, in a Detail, as Markdown. Output `detail`. |

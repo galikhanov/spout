@@ -4,7 +4,7 @@
 # @spout.item snippet title text
 # @spout.item colors title subtitle
 # @spout.action message "Show" spout/detail {markdown}
-# @spout.action snippet "Copy" spout/copy-to-clipboard {text}
+# @spout.action snippet "Copy" spout/copy {text}
 # @spout.action colors "Pick a color" example/demo-colors
 # The image's path is absolute, because spout/detail, not this command,
 # prints the Markdown.

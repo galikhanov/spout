@@ -267,16 +267,9 @@ func (r *Registry) add(name, dir string) {
 	for _, v := range actions {
 		r.parseAction(cmd, v)
 	}
-	kinds := cmd.Items[:0]
 	for _, s := range cmd.Items {
 		r.warnUnusedColumns(name, s)
-		if len(s.Actions) == 0 {
-			r.warn("%s: @spout.item %s has no @spout.action, ignored", name, s.Kind)
-			continue
-		}
-		kinds = append(kinds, s)
 	}
-	cmd.Items = kinds
 	switch {
 	case cmd.Output != List && len(cmd.Items) > 0:
 		r.warn("%s: a @spout.output %s command prints no Items, its @spout.item headers are ignored", name, cmd.Output)
@@ -493,7 +486,8 @@ func readHeaders(path string) ([]header, error) {
 		line, err := r.ReadString('\n')
 		line = strings.TrimRight(line, "\r\n")
 		if m := headerPattern.FindStringSubmatch(line); m != nil {
-			headers = append(headers, header{m[1], m[2]})
+			// A one-line /* … */ comment closes after the value.
+			headers = append(headers, header{m[1], strings.TrimSpace(strings.TrimSuffix(m[2], "*/"))})
 		} else if !inHeaderBlock(line) {
 			break
 		}

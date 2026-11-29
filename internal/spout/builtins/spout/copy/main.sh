@@ -1,7 +1,7 @@
 #!/bin/sh
 # @spout.output hud
 # Copies text to the clipboard. Argument: the text.
-[ $# -ge 1 ] || { echo "spout/copy-to-clipboard needs a text argument" >&2; exit 1; }
+[ $# -ge 1 ] || { echo "spout/copy needs a text argument" >&2; exit 1; }
 if command -v pbcopy >/dev/null 2>&1; then
   printf %s "$1" | pbcopy
 elif [ -n "$WAYLAND_DISPLAY" ] && command -v wl-copy >/dev/null 2>&1; then

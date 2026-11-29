@@ -29,7 +29,7 @@ func TestParseLine(t *testing.T) {
 		{Kind: "app", Columns: []string{"title", "path"}, Actions: []ActionSpec{action(t, "Open", "spout/open", "{path}")}},
 		{Kind: "proc", Columns: []string{"title", "subtitle", "keywords", "accessories", "pid", "name"}, Actions: []ActionSpec{
 			action(t, "Quit {title}", "o/kill", "{pid}", "TERM"),
-			action(t, "Copy {subtitle}", "spout/copy-to-clipboard", "{name}"),
+			action(t, "Copy {subtitle}", "spout/copy", "{name}"),
 		}},
 		{Kind: "note", Columns: []string{"text", "title"}, Actions: []ActionSpec{action(t, "Show", "spout/detail", "{text}", "{title}")}},
 		{Kind: "doc", Columns: []string{"title", "detail"}, Actions: []ActionSpec{action(t, "Show", "spout/detail", "{detail}")}},
@@ -49,7 +49,7 @@ func TestParseLine(t *testing.T) {
 		{"proc\tsleep\tpid 1\t1\t0% CPU\t1\tsleep", Item{Kind: "proc", Title: "sleep", Subtitle: "pid 1", Keywords: "1", Accessories: "0% CPU",
 			Args: []string{"1", "sleep"}, Actions: []Action{
 				{Title: "Quit sleep", Command: "o/kill", Args: []string{"1", "TERM"}},
-				{Title: "Copy pid 1", Command: "spout/copy-to-clipboard", Args: []string{"sleep"}},
+				{Title: "Copy pid 1", Command: "spout/copy", Args: []string{"sleep"}},
 			}}, ""},
 		{"note\tline one\\nline two\\ttab\\\\n\tmsg", Item{Kind: "note", Title: "msg", Args: []string{"line one\nline two\ttab\\n"},
 			Actions: []Action{{Title: "Show", Command: "spout/detail", Args: []string{"line one\nline two\ttab\\n", "msg"}}}}, ""},

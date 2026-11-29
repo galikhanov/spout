@@ -3,8 +3,8 @@
 # @spout.item process title subtitle keywords accessories pid path
 # @spout.action process "Quit {title}" example/process-kill {pid} TERM {title}
 # @spout.action process --confirm "Force quit {title}" example/process-kill {pid} KILL {title}
-# @spout.action process "Copy PID" spout/copy-to-clipboard {pid}
-# @spout.action process "Copy path" spout/copy-to-clipboard {path}
+# @spout.action process "Copy PID" spout/copy {pid}
+# @spout.action process "Copy path" spout/copy {path}
 # Processes sorted by CPU use. The PID is a keyword, so typing it finds the process.
 ps -Ao pid=,pcpu=,rss=,comm= -r | awk -v self="$$" '
 {

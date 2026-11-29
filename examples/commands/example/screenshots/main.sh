@@ -1,8 +1,8 @@
 #!/bin/sh
 # @spout.root "Search Screenshots"
 # @spout.item screenshot title subtitle accessories detail path
-# @spout.action screenshot "Copy image" spout/copy-file-to-clipboard {path}
-# @spout.action screenshot "Copy path" spout/copy-to-clipboard {path}
+# @spout.action screenshot "Copy image" spout/copy-file {path}
+# @spout.action screenshot "Copy path" spout/copy {path}
 # @spout.action screenshot "Show in Finder" spout/reveal {path}
 # @spout.action screenshot "Open {title}" spout/open {path}
 # @spout.action screenshot --confirm "Move to Trash" example/screenshot-trash {path} {title}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"unicode/utf8"
 )
@@ -35,6 +36,9 @@ type Outcome struct {
 	ExitCode int
 	Output   Output
 	Message  string
+	// Dir is the folder of the command that printed Items or Text, which
+	// relative image paths in their Markdown are read from.
+	Dir string
 }
 
 const maxInvalidLinesShown = 10
@@ -51,6 +55,7 @@ func Execute(ctx context.Context, reg *Registry, name string, args []string) Out
 
 func runCommand(ctx context.Context, cmd *Command, args []string) Outcome {
 	c := exec.CommandContext(ctx, cmd.Path, args...)
+	c.Dir = filepath.Dir(cmd.Path)
 	killGroupOnCancel(c)
 	var stdout, stderr bytes.Buffer
 	c.Stdout = &stdout
@@ -78,7 +83,7 @@ func runCommand(ctx context.Context, cmd *Command, args []string) Outcome {
 		if !utf8.Valid(stdout.Bytes()) {
 			return failure("%s printed binary data, which a Detail cannot show. To show an image, print Markdown that links to it, such as ![](/path/to/image.png).", cmd.Name)
 		}
-		return Outcome{Kind: ShowDetail, Text: strings.TrimRight(stdout.String(), "\n")}
+		return Outcome{Kind: ShowDetail, Text: strings.TrimRight(stdout.String(), "\n"), Dir: c.Dir}
 	}
 	items, invalid, undeclared := parseOutput(stdout.String(), cmd.Items)
 	if len(undeclared) > 0 {
@@ -103,7 +108,7 @@ func runCommand(ctx context.Context, cmd *Command, args []string) Outcome {
 			cmd.Name, len(invalid), strings.Join(shown, "\n"), decls.String())
 		return Outcome{Kind: ShowDetail, Text: text, ExitCode: 1}
 	}
-	return Outcome{Kind: ShowList, Items: items}
+	return Outcome{Kind: ShowList, Items: items, Dir: c.Dir}
 }
 
 func failure(format string, args ...any) Outcome {

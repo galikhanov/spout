@@ -80,9 +80,11 @@ type step struct {
 
 	// docs holds the Item details shown so far, by their text, until the
 	// List is replaced. hasDetail says whether any of its Items has one,
-	// which gives the List a detail pane.
+	// which gives the List a detail pane. dir is the folder of the command
+	// that printed the Items, which their images' relative paths start from.
 	docs      map[string]*document
 	hasDetail bool
+	dir       string
 
 	doc      *document
 	exitCode int
@@ -93,7 +95,7 @@ type step struct {
 func (t *step) docFor(detail string) *document {
 	d := t.docs[detail]
 	if d == nil {
-		d = newDocument(detail, false)
+		d = newDocument(detail, false, t.dir)
 		t.docs[detail] = d
 	}
 	return d
@@ -231,7 +233,7 @@ func rootStep(reg *spout.Registry, dir string) *step {
 		if len(reg.Warnings) > 0 {
 			text += "\n\nWarnings:\n\n" + strings.Join(reg.Warnings, "\n")
 		}
-		return &step{title: "Spout", kind: detailView, exitCode: 1, doc: newDocument(text, true)}
+		return &step{title: "Spout", kind: detailView, exitCode: 1, doc: newDocument(text, true, "")}
 	}
 	items := make([]spout.Item, len(roots))
 	for i, c := range roots {
@@ -253,10 +255,11 @@ func (m *Model) newStep(title, command string, args []string, out spout.Outcome)
 		s.items = out.Items
 		s.matches = filter(s.items, "")
 		s.docs = map[string]*document{}
+		s.dir = out.Dir
 		s.hasDetail = slices.ContainsFunc(s.items, func(it spout.Item) bool { return it.Detail != "" })
 	default:
 		s.kind = detailView
-		s.doc = newDocument(out.Text, out.ExitCode != 0)
+		s.doc = newDocument(out.Text, out.ExitCode != 0, out.Dir)
 		s.exitCode = out.ExitCode
 	}
 	return s

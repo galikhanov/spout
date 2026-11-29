@@ -2,6 +2,8 @@ package tui
 
 import (
 	"bytes"
+	"net/url"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -25,6 +27,8 @@ import (
 type document struct {
 	src   string
 	plain bool
+	// dir is the folder relative image paths start from.
+	dir string
 
 	width           int
 	dark, graphemes bool
@@ -41,7 +45,9 @@ type part struct {
 	indent int
 }
 
-func newDocument(src string, plain bool) *document { return &document{src: src, plain: plain} }
+func newDocument(src string, plain bool, dir string) *document {
+	return &document{src: src, plain: plain, dir: dir}
+}
 
 // layout returns d's parts at width cells, for a dark or light background
 // and measuring text by grapheme clusters or not (see clean). It renders d
@@ -55,7 +61,7 @@ func (d *document) layout(width int, dark, graphemes bool) []part {
 	if d.plain {
 		d.parts = plainParts(src, width)
 	} else {
-		d.parts = markdownParts(src, width, dark)
+		d.parts = markdownParts(src, d.dir, width, dark)
 	}
 	return d.parts
 }
@@ -104,9 +110,13 @@ func marker(i int) string { return markerScheme + markerOpen + strconv.Itoa(i) +
 
 type docImage struct{ dest, alt string }
 
-// markImages swaps each image for a marker and collects it, except in table
-// cells, which are one line high and keep the image's alt text instead.
-type markImages struct{ found *[]docImage }
+// markImages swaps each image for a marker and collects it, with a relative
+// path made absolute from dir, except in table cells, which are one line
+// high and keep the image's alt text instead.
+type markImages struct {
+	dir   string
+	found *[]docImage
+}
 
 func (t markImages) Transform(doc *ast.Document, reader text.Reader, _ parser.Context) {
 	src := reader.Source()
@@ -128,11 +138,23 @@ func (t markImages) Transform(doc *ast.Document, reader text.Reader, _ parser.Co
 			parent.RemoveChild(parent, img)
 			continue
 		}
-		*t.found = append(*t.found, docImage{dest: string(img.Destination), alt: string(img.Text(src))}) //nolint:staticcheck
+		*t.found = append(*t.found, docImage{dest: resolveImage(t.dir, string(img.Destination)), alt: string(img.Text(src))}) //nolint:staticcheck
 		img.Destination = []byte(marker(len(*t.found) - 1))
 		img.Title = nil
 		img.RemoveChildren(img)
 	}
+}
+
+// resolveImage makes dest, an image's destination, a path from dir when it
+// is a relative path rather than a URL.
+func resolveImage(dir, dest string) string {
+	if dir == "" || filepath.IsAbs(dest) || strings.HasPrefix(dest, "data:") {
+		return dest
+	}
+	if u, err := url.Parse(dest); err == nil && len(u.Scheme) > 1 {
+		return dest
+	}
+	return filepath.Join(dir, dest)
 }
 
 func inTable(n ast.Node) bool {
@@ -162,14 +184,14 @@ func markdownStyle(dark bool) ansi.StyleConfig {
 	return s
 }
 
-// markdownParts renders src as Markdown width cells wide. Every line break
-// in a paragraph is kept, as in a GitHub comment, so text that was not
-// written as Markdown keeps its lines.
-func markdownParts(src string, width int, dark bool) []part {
+// markdownParts renders src as Markdown width cells wide, reading relative
+// image paths from dir. Every line break in a paragraph is kept, as in a
+// GitHub comment, so text that was not written as Markdown keeps its lines.
+func markdownParts(src, dir string, width int, dark bool) []part {
 	var imgs []docImage
 	md := goldmark.New(
 		goldmark.WithExtensions(extension.GFM, extension.DefinitionList),
-		goldmark.WithParserOptions(parser.WithASTTransformers(util.Prioritized(markImages{&imgs}, 0))),
+		goldmark.WithParserOptions(parser.WithASTTransformers(util.Prioritized(markImages{dir, &imgs}, 0))),
 	)
 	// The renderer is set after the extensions, which register HTML renderers
 	// of their own.

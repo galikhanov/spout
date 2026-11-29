@@ -24,9 +24,9 @@ example/demo  ──Pick a color──▶  example/demo-colors  ──Show──
 # @spout.action message "Show" spout/detail {markdown}
 # @spout.action snippet "Copy" spout/copy-to-clipboard {text}
 # @spout.action colors "Pick a color" example/demo-colors
-# The image's path is absolute, as Spout reads relative paths from its own
-# working directory.
-dir=$(cd "$(dirname "$0")" && pwd)
+# The image's path is absolute, because spout/detail, not this command,
+# prints the Markdown.
+dir=$(pwd)
 message='# Hello from Spout!\n\nThis Detail is **Markdown**, with *emphasis*, `code` and [links](https://github.com).\n\n- Lists\n- quotes\n- and images:\n\n![A sunset](<'"$dir"'/data/sunset.png>)\n\n> Every line break is kept,\n> as in a GitHub comment.'
 printf 'message\tShow a message\t%s\n' "$message"
 printf 'snippet\tCopy "hello" to the clipboard\thello\n'
@@ -162,7 +162,7 @@ screenshot<TAB>Screenshot 2026-11-27 at 14.59.25<TAB>~/screenshots<TAB>221 KB<TA
 
 - Every command is named `owner/command`. Both parts use `a-z`, `0-9` and `-` only.
 - A command is a folder, `<owner>/<command>/`. Spout runs the executable file in it named `main`, with any extension or none, so it needs a shebang and the executable bit. A folder with no `main` file, or with more than one, is skipped with a warning.
-- Everything else in a command folder belongs to that command, such as data files and helper scripts. Commands do not share files.
+- Everything else in a command folder belongs to that command, such as data files and helper scripts. A command runs in its folder, so it reads them by relative paths such as `data/emoji.tsv`. Commands do not share files.
 - Files directly in an owner folder, and hidden files and folders anywhere, are ignored.
 - The `spout` owner is reserved for built-ins, which ship inside the binary (see *Built-ins*). A folder `commands/spout/` is ignored, and Spout warns about it.
 - Actions always use full names. `gh-pr` inside `jane/gh-repo` does not resolve to `jane/gh-pr`.
@@ -193,7 +193,7 @@ Together, the `@spout.action` headers form the dependency graph of the installed
 
 ## Running a command
 
-Spout runs the command's `main` file with its arguments and captures stdout and stderr. Arguments are the only input: root commands get none, every other command gets the arguments its action filled in, and stdin is always `/dev/null`. As a result, v1 commands cannot be interactive. The outcome depends on the exit code, what the command prints, and its `@spout.output`. A command whose output is `toast` or `hud` is a *final* command: it finishes the chain with a message instead of opening a view.
+Spout runs the command's `main` file in the command's folder, with its arguments, and captures stdout and stderr. Arguments are the only input: root commands get none, every other command gets the arguments its action filled in, and stdin is always `/dev/null`. As a result, v1 commands cannot be interactive. The outcome depends on the exit code, what the command prints, and its `@spout.output`. A command whose output is `toast` or `hud` is a *final* command: it finishes the chain with a message instead of opening a view.
 
 | Exit | `@spout.output` | Prints | Result |
 |---|---|---|---|
@@ -277,7 +277,8 @@ Markdown is GitHub's: headings, emphasis, lists, quotes, code, tables and links,
 
 An image, `![alt](destination)`, is drawn where it appears, as a block of its own: the text before and after it on the same line moves to lines of its own. In a table cell, which is one line high, its alt text stands in for it.
 
-- The destination is a local file, as a path or a `file:` URL, or a `data:` URI. A relative path is relative to Spout's working directory, which is the commands' too. Spout reads PNG, JPEG and GIF.
+- The destination is a local file, as a path or a `file:` URL, or a `data:` URI. Spout reads PNG, JPEG and GIF.
+- A relative path starts from the folder of the command that printed the Markdown, so a command shows its own images as `![](data/logo.png)`. Markdown that a command passes to another as an argument, as `example/demo` passes it to `spout/detail`, is printed by the other command, so its images need absolute paths.
 - An image is drawn at its own size, one image pixel to a screen pixel, as the terminal reports its cell size. An image wider than the text, which is at most 80 columns, or taller than the screen or pane, shrinks to fit, keeping its proportions. A smaller image is never enlarged.
 - Spout reads the images on screen in the background, one at a time; an image takes no room until it is read. It keeps the last 32 it showed.
 - An image that cannot be read, or another kind of URL, is named by its alt text or file name, with the reason, in place of the image.

@@ -52,8 +52,7 @@ var kittyQuery = ansi.KittyGraphics([]byte("AAAA"), "i="+strconv.Itoa(kittyQuery
 const cellSizeQuery = "\x1b[16t"
 
 // loadImage reads the image at src, the destination of a Markdown image: a
-// data: URI, or a local file as a path or a file: URL. A relative path is
-// relative to Spout's working directory, which is the commands' too.
+// data: URI, or a local file as a path or a file: URL.
 func loadImage(src string) (image.Image, error) {
 	var data []byte
 	switch u, err := url.Parse(src); {

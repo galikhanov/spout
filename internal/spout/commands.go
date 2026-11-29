@@ -97,6 +97,12 @@ func CommandsDir() (string, error) {
 // <owner>/<command>/main.*. Problems with individual files become warnings
 // rather than errors.
 func Discover(dir string) (*Registry, error) {
+	// Each command runs in its own folder, so its path must not depend on
+	// the folder Spout runs in.
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
 	reg := &Registry{Commands: map[string]*Command{}}
 	reg.addBuiltins()
 	owners, err := os.ReadDir(dir)

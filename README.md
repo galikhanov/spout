@@ -103,7 +103,7 @@ done
 ## Commands
 
 - Every command is named `owner/command`, both parts using `a-z`, `0-9` and `-`. The owner is usually a GitHub username.
-- The folder holds exactly one executable `main` file, with a shebang and the executable bit. Anything else in the folder, such as data files and helpers, belongs to the command. [example/emoji](examples/commands/example/emoji/main.sh) reads `data/emoji.tsv` next to itself.
+- The folder holds exactly one executable `main` file, with a shebang and the executable bit. Anything else in the folder, such as data files and helpers, belongs to the command. A command runs in its own folder, so [example/emoji](examples/commands/example/emoji/main.sh) reads `data/emoji.tsv` by that relative path.
 - Files directly in an owner folder and hidden files are ignored.
 - The `spout` owner is reserved for the built-ins.
 - Actions always use full names: `jane/gh-pr`, never `gh-pr`.
@@ -185,11 +185,11 @@ printf 'screenshot\t%s\t%s\t%s\t![](<%s>)\t%s\n' "$name" "$dir" "$size" "$path" 
 
 A Detail and the detail pane render Markdown as GitHub does, and keep every line break, so plain text keeps its lines. Errors are shown as plain text.
 
-An image, `![alt](destination)`, is drawn where it appears, on lines of its own. The destination is a local path, relative to Spout's working directory, a `file:` URL, or a `data:` URI; Spout reads PNG, JPEG and GIF. An image is drawn at its own size, shrunk to fit but never enlarged. Terminals with the kitty graphics protocol, such as Kitty, Ghostty and Rex, draw it at full resolution; other terminals get half blocks.
+An image, `![alt](destination)`, is drawn where it appears, on lines of its own. The destination is a local path, a `file:` URL, or a `data:` URI. A relative path starts from the folder of the command that printed the Markdown, so Markdown passed to another command, such as `spout/detail`, needs absolute paths. Spout reads PNG, JPEG and GIF. An image is drawn at its own size, shrunk to fit but never enlarged. Terminals with the kitty graphics protocol, such as Kitty, Ghostty and Rex, draw it at full resolution; other terminals get half blocks.
 
 ## Running
 
-A command gets its input only from its arguments: root commands get none, others get what their action filled in, and stdin is `/dev/null`. Spout captures stdout and stderr.
+A command runs in its own folder and gets its input only from its arguments: root commands get none, others get what their action filled in, and stdin is `/dev/null`. Spout captures stdout and stderr.
 
 | Exit | Output | Result |
 |---|---|---|

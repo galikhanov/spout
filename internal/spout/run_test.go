@@ -26,6 +26,13 @@ func TestExecute(t *testing.T) {
 	writeScript(t, dir, "t/detailed/main.sh", "# @spout.item note title detail\n# @spout.action note Show spout/detail {detail}\n"+
 		`printf 'note\ta\t# One\\n\\n![](<two.png>)\n'`+"\n")
 	writeScript(t, dir, "t/broken/main.sh", "echo oops >&2; exit 3\n")
+	writeScript(t, dir, "t/own-data/main.sh", "# @spout.output hud\ncat data/message.txt\n")
+	if err := os.MkdirAll(filepath.Join(dir, "t", "own-data", "data"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "t", "own-data", "data", "message.txt"), []byte("from my folder"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	writeScript(t, dir, "t/done/main.sh", "# @spout.output toast\necho '  Killed it  '\n")
 	writeScript(t, dir, "t/quiet/main.sh", "# @spout.output hud\n")
 	writeScript(t, dir, "t/stdin/main.sh", "# @spout.output hud\nread x && exit 1 || exit 0\n")
@@ -82,6 +89,14 @@ func TestExecute(t *testing.T) {
 
 	if out := Execute(ctx, reg, "t/broken", nil); out.Kind != ShowDetail || !strings.Contains(out.Text, "exit status 3") || !strings.Contains(out.Text, "oops") {
 		t.Errorf("broken: %#v", out)
+	}
+
+	if out := Execute(ctx, reg, "t/own-data", nil); out.Kind != Finish || out.Message != "from my folder" {
+		t.Errorf("a command runs in its own folder: %#v", out)
+	}
+
+	if out := Execute(ctx, reg, "t/readme", nil); out.Dir != filepath.Join(dir, "t", "readme") {
+		t.Errorf("a Detail's images are read from its command's folder, Dir = %q", out.Dir)
 	}
 
 	if out := Execute(ctx, reg, "t/done", nil); out.Kind != Finish || out.Output != Toast || out.Message != "Killed it" {

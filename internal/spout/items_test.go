@@ -2,6 +2,7 @@ package spout
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -31,7 +32,11 @@ func TestParseLine(t *testing.T) {
 			action(t, "Copy {subtitle}", "spout/copy-to-clipboard", "{@}"),
 		}},
 		{Kind: "note", Fields: []string{"title"}, Actions: []ActionSpec{action(t, "Show", "spout/detail", "{title}")}},
+		{Kind: "doc", Fields: []string{"title", "detail"}, Actions: []ActionSpec{action(t, "Show", "spout/detail", "{detail}")}},
 	}
+	// A two-byte rune straddles the limit, so the cut falls before it.
+	long := strings.Repeat("é", maxDetailBytes)
+	cut := long[:maxDetailBytes-len("…")-1] + "…"
 	open := Action{Title: "Open", Command: "spout/open", Args: []string{"/Applications/Safari.app"}}
 	tests := []struct {
 		line       string
@@ -50,6 +55,10 @@ func TestParseLine(t *testing.T) {
 			Actions: []Action{{Title: "Show", Command: "spout/detail", Args: []string{"msg"}}}}, "", true},
 		{"note\t\x1b[2mdim\x1b[0m two\\nlines", Item{Kind: "note", Title: "dim two lines",
 			Actions: []Action{{Title: "Show", Command: "spout/detail", Args: []string{"dim two lines"}}}}, "", true},
+		{"doc\tREADME\t# Title\r\\n\\n\x1b[1mbold\x1b[0m\\tcell  ", Item{Kind: "doc", Title: "README", Detail: "# Title\n\nbold\tcell",
+			Actions: []Action{{Title: "Show", Command: "spout/detail", Args: []string{"# Title\n\nbold\tcell"}}}}, "", true},
+		{"doc\tlong\t" + long, Item{Kind: "doc", Title: "long", Detail: cut,
+			Actions: []Action{{Title: "Show", Command: "spout/detail", Args: []string{cut}}}}, "", true},
 		{"proc\tsleep\t\t\t", Item{}, "", false}, // every field, but no argument for Quit's {1}
 		{"proc\tsleep\tpid 1\t1\t0%", Item{}, "", false},
 		{"app\tSafari", Item{}, "", false},

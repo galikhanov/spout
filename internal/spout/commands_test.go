@@ -34,7 +34,7 @@ func writeScript(t *testing.T, dir, rel, body string) {
 func TestDiscover(t *testing.T) {
 	dir := t.TempDir()
 	writeScript(t, dir, "jane/apps/main.sh", "# @spout.root Applications\n"+
-		"# @spout.action app \"Open {title}\" spout/open {1}\n# @spout.item app title subtitle\n# @spout.detail app jane/gh-close {1}\n")
+		"# @spout.action app \"Open {title}\" spout/open {1}\n# @spout.item app title subtitle detail\n# @spout.detail app jane/gh-close {1}\n")
 	writeScript(t, dir, "jane/gh-repo/main.py", "# @spout.root\n# @spout.item repo title\n# @spout.action repo PRs jane/gh-pr {@}\n")
 	writeScript(t, dir, "jane/gh-pr/main", "// @spout.item pr title\n// @spout.item pr title keywords\n"+
 		"// @spout.item draft subtitle\n// @spout.item odd title colour\n// @spout.item Bad title\n// @spout.item lonely title\n"+
@@ -49,12 +49,7 @@ func TestDiscover(t *testing.T) {
 		"// @spout.action pr Show spout/detail {subtitle}\n"+
 		"// @spout.action pr \"Show spout/detail\n"+
 		"// @spout.action pr Show gh-pr\n"+
-		"// @spout.actions\n"+
-		"// @spout.detail pr jane/readme {2} {title}\n"+
-		"// @spout.detail pr jane/readme\n"+
-		"// @spout.detail pr --loud jane/readme\n"+
-		"// @spout.detail lonely\n"+
-		"// @spout.detail lonely jane/readme {subtitle}\n")
+		"// @spout.actions\n")
 	writeScript(t, dir, "jane/gh-close/main.sh", "# @spout.output toast\n")
 	writeScript(t, dir, "jane/silent/main.sh", "")
 	writeScript(t, dir, "jane/trash/main.sh", "# @spout.root --confirm \"Empty Trash\" \"Empty the Trash\"\n# @spout.root Again\n# @spout.output hud\n")
@@ -94,7 +89,7 @@ func TestDiscover(t *testing.T) {
 
 	apps := reg.Commands["jane/apps"]
 	if apps == nil || !apps.Root || apps.Confirm || apps.Title != "Applications" || filepath.Base(apps.Path) != "main.sh" ||
-		len(apps.Items) != 1 || apps.Items[0].String() != "app title subtitle" || len(apps.Items[0].Actions) != 1 {
+		len(apps.Items) != 1 || apps.Items[0].String() != "app title subtitle detail" || len(apps.Items[0].Actions) != 1 {
 		t.Errorf("jane/apps = %#v", apps)
 	}
 	pr := reg.Commands["jane/gh-pr"]
@@ -103,9 +98,6 @@ func TestDiscover(t *testing.T) {
 	}
 	if a := pr.Kind("pr").Actions[0]; !a.Confirm || a.Command != "jane/gh-close" || len(a.Args) != 2 {
 		t.Errorf("jane/gh-pr's first action = %#v", a)
-	}
-	if d := pr.Kind("pr").Detail; d == nil || d.Command != "jane/readme" || len(d.Args) != 2 || pr.Kind("pr").minArgs() != 2 {
-		t.Errorf("jane/gh-pr's detail = %#v", d)
 	}
 	if c := reg.Commands["jane/loud"]; c == nil || len(c.Items) != 0 {
 		t.Errorf("jane/loud = %#v", c)
@@ -180,11 +172,7 @@ func TestDiscover(t *testing.T) {
 		"jane/both: @spout.output is declared twice",
 		"jane/wordy: a @spout.output detail command prints no Items",
 		"jane/old: unknown header @spout.final",
-		"@spout.detail pr jane/readme: @spout.item pr already has a detail",
-		"@spout.detail pr --loud jane/readme: unknown flag --loud",
-		"@spout.detail lonely: needs a command",
-		"@spout.detail lonely jane/readme {subtitle}: uses {subtitle}, which @spout.item lonely does not declare",
-		"jane/apps shows jane/gh-close as an Item detail, but its @spout.output is toast, not detail",
+		"jane/apps: unknown header @spout.detail",
 	} {
 		if !strings.Contains(warnings, want) {
 			t.Errorf("warnings missing %q:\n%s", want, warnings)

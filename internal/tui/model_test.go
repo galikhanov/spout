@@ -1,9 +1,13 @@
 package tui
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"fmt"
 	"image"
+	"image/png"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +15,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/colorprofile"
 	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/ansi/kitty"
 
 	"spout/internal/spout"
@@ -536,96 +541,134 @@ func TestNoRootCommands(t *testing.T) {
 	}
 }
 
-// withDetail gives it a detail that runs command with args.
-func withDetail(it spout.Item, command string, args ...string) spout.Item {
-	d := act("", command, args...)
-	it.Detail = &d
+// withDetail gives it a detail, Markdown.
+func withDetail(it spout.Item, md string) spout.Item {
+	it.Detail = md
 	return it
 }
 
+// dataURI is img as a data: URI of a PNG.
+func dataURI(img image.Image) string {
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		panic(err)
+	}
+	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(buf.Bytes())
+}
+
+// picture is Markdown showing a w×h pixel gradient.
+func pictureMD(w, h int) string { return "![](" + dataURI(gradient(w, h)) + ")" }
+
 func TestItemDetail(t *testing.T) {
-	var runs []string
 	h := newHarness(t, map[string]fakeCommand{
 		"o/files": {root: true, run: func([]string) spout.Outcome {
 			return list(
-				withDetail(item("a", nil, act("Open", "o/open")), "o/about", "a"),
-				withDetail(item("b", nil, act("Open", "o/open")), "o/about", "b"),
-				item("c", nil, act("Open", "o/open")),
-				withDetail(item("d", nil, act("Open", "o/open")), "o/files"),
+				withDetail(item("a", nil, act("Open", "o/open")), "# About a\n\nfirst line\nsecond line"),
+				item("b", nil, act("Open", "o/open")),
 			)
-		}},
-		"o/about": {run: func(args []string) spout.Outcome {
-			runs = append(runs, args[0])
-			return spout.Outcome{Kind: spout.ShowDetail, Text: "About " + args[0]}
 		}},
 	})
 	h.send(tea.WindowSizeMsg{Width: 100, Height: 12})
 	h.press("enter")
-	if !strings.Contains(h.m.View().Content, "About a") {
-		t.Errorf("the pane shows the detail of the Item under the cursor:\n%s", h.m.View().Content)
+	v := ansi.Strip(h.m.View().Content)
+	if !strings.Contains(v, "About a") || !strings.Contains(v, "first line") || !strings.Contains(v, "second line") ||
+		strings.Contains(v, "# About") || strings.Contains(v, "first line second line") {
+		t.Errorf("the pane renders the Markdown detail of the Item under the cursor, keeping its line breaks:\n%s", v)
 	}
-	h.press("down", "up", "down")
-	if strings.Join(runs, " ") != "a b" {
-		t.Errorf("each detail runs once while its List lasts, runs = %v", runs)
+	if i := strings.Index(strings.Split(v, "\n")[2], "│"); i != 50 {
+		t.Errorf("the List takes half the window, the rule is at column %d", i)
 	}
 	h.press("down")
 	if v := h.m.View().Content; strings.Contains(v, "About") {
 		t.Errorf("an Item without a detail leaves the pane blank:\n%s", v)
 	}
-	h.press("down")
-	if v := h.m.View().Content; !strings.Contains(v, "o/files is not a @spout.output detail command") {
-		t.Errorf("a detail command that prints Items is an error:\n%s", v)
-	}
 
 	h.send(tea.WindowSizeMsg{Width: 60, Height: 12})
-	h.press("esc", "enter", "down")
-	if strings.Join(runs, " ") != "a b" || strings.Contains(h.m.View().Content, "│") {
-		t.Errorf("a narrow window shows no pane and runs no detail, runs = %v:\n%s", runs, h.m.View().Content)
+	if strings.Contains(h.m.View().Content, "│") {
+		t.Errorf("a narrow window shows no pane:\n%s", h.m.View().Content)
 	}
 }
 
-func TestItemDetailStopsWhenCursorMoves(t *testing.T) {
+func TestDetailIsMarkdown(t *testing.T) {
+	h := newHarness(t, map[string]fakeCommand{
+		"o/list": {root: true, run: func([]string) spout.Outcome {
+			return list(item("Show", nil, act("Show", "o/show")), item("Fail", nil, act("Fail", "o/fail")))
+		}},
+		"o/show": {run: func([]string) spout.Outcome {
+			return spout.Outcome{Kind: spout.ShowDetail, Text: "**bold** text\n\n- one\n- two"}
+		}},
+		"o/fail": {run: func([]string) spout.Outcome {
+			return spout.Outcome{Kind: spout.ShowDetail, ExitCode: 1, Text: "o/fail failed\n\n# @spout.item x title"}
+		}},
+	})
+	h.press("enter", "enter")
+	if v := ansi.Strip(h.m.View().Content); strings.Contains(v, "**") || !strings.Contains(v, "bold text") || !strings.Contains(v, "• one") {
+		t.Errorf("a Detail renders Markdown:\n%s", v)
+	}
+	h.press("esc", "down", "enter")
+	if v := ansi.Strip(h.m.View().Content); !strings.Contains(v, "# @spout.item x title") {
+		t.Errorf("an error is plain text:\n%s", v)
+	}
+}
+
+func TestImagesThatCannotBeShown(t *testing.T) {
+	h := newHarness(t, map[string]fakeCommand{
+		"o/files": {root: true, run: func([]string) spout.Outcome {
+			return list(withDetail(item("a", nil, act("Open", "o/open")),
+				"![shot](/no/such/shot.png)\n\n![](https://example.com/web.png)\n\n![](data:image/png;base64,AAAA)\n\nafter"))
+		}},
+	})
+	h.send(tea.WindowSizeMsg{Width: 120, Height: 12})
+	h.press("enter")
+	v := ansi.Strip(h.m.View().Content)
+	for _, want := range []string{"shot: open /no/such/shot.png: no such file", "web.png: https: only local files and data: URIs",
+		"image: not a PNG, JPEG or GIF image", "after"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("the pane says %q:\n%s", want, v)
+		}
+	}
+}
+
+func TestImageSizes(t *testing.T) {
 	h := newHarness(t, map[string]fakeCommand{
 		"o/files": {root: true, run: func([]string) spout.Outcome {
 			return list(
-				withDetail(item("a", nil, act("Open", "o/open")), "o/about", "a"),
-				withDetail(item("b", nil, act("Open", "o/open")), "o/about", "b"),
+				withDetail(item("small", nil, act("Open", "o/open")), pictureMD(64, 32)),
+				withDetail(item("wide", nil, act("Open", "o/open")), pictureMD(720, 112)),
 			)
-		}},
-		"o/about": {run: func(args []string) spout.Outcome {
-			return spout.Outcome{Kind: spout.ShowDetail, Text: "About " + args[0]}
 		}},
 	})
 	h.send(tea.WindowSizeMsg{Width: 100, Height: 12})
 	h.press("enter")
-	h.hold = true
-	h.press("down")
-	first := h.m.detail
-	h.press("up")
-	if first == nil || h.m.detail != nil {
-		t.Fatalf("moving back to a shown detail stops the running one: %#v", h.m.detail)
+	// 8×16 pixel cells: a 64×32 image is 8×2 cells, and keeps that size.
+	if v := h.m.View().Content; strings.Count(v, "▀") != 8*2 {
+		t.Errorf("a small image is not enlarged:\n%s", v)
 	}
-	h.release()
-	if _, ok := h.m.top().details[detailKey(first.step.items[1].Detail)]; ok {
-		t.Error("a stopped detail's late result is dropped")
+	h.press("down")
+	// The pane's content is 45×7 cells, and the image 90×7 at its own size.
+	if v := h.m.View().Content; strings.Count(v, "▀") != 45*4 {
+		t.Errorf("a wide image shrinks to the pane's width:\n%s", v)
+	}
+	h.send(tea.WindowSizeMsg{Width: 240, Height: 12})
+	// The pane's content stops at 80 columns, however wide the pane.
+	if v := h.m.View().Content; strings.Count(v, "▀") != 80*6 {
+		t.Errorf("an image is no wider than the pane's measure:\n%s", v)
 	}
 }
 
-// pictures is a List of Items whose details are images, and one that opens
-// an image as a Detail.
+// pictures is a List of Items whose details are images, which open a Detail
+// showing the same image.
 func pictures() map[string]fakeCommand {
+	wide, small := pictureMD(720, 112), pictureMD(64, 32)
 	return map[string]fakeCommand{
 		"o/files": {root: true, run: func([]string) spout.Outcome {
 			return list(
-				withDetail(item("wide", nil, act("Open", "o/picture", "16", "8")), "o/picture", "16", "8"),
-				withDetail(item("tall", nil, act("Open", "o/picture", "8", "16")), "o/picture", "8", "16"),
-				withDetail(item("square", nil, act("Open", "o/picture", "8", "8")), "o/picture", "8", "8"),
+				withDetail(item("wide", nil, act("Open", "o/show", wide)), wide),
+				withDetail(item("small", nil, act("Open", "o/show", small)), small),
 			)
 		}},
-		"o/picture": {run: func(args []string) spout.Outcome {
-			var w, h int
-			fmt.Sscan(args[0]+" "+args[1], &w, &h)
-			return spout.Outcome{Kind: spout.ShowDetail, Image: gradient(w, h)}
+		"o/show": {run: func(args []string) spout.Outcome {
+			return spout.Outcome{Kind: spout.ShowDetail, Text: args[0]}
 		}},
 	}
 }
@@ -637,18 +680,30 @@ func kittyTerminal(h *harness) {
 	h.send(uv.CellSizeEvent{Width: 8, Height: 16})
 }
 
+// graphics is what the model wrote to the terminal with the kitty graphics
+// protocol since raw was last cleared.
+func (h *harness) graphics() []string {
+	var out []string
+	for _, r := range h.raw {
+		if strings.HasPrefix(r, "\x1b_G") {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 func TestKittyImages(t *testing.T) {
 	h := newHarness(t, pictures())
 	kittyTerminal(h)
 	h.send(tea.WindowSizeMsg{Width: 100, Height: 12})
 	h.raw = nil
 	h.press("enter")
-	// The pane's content is 55×7 cells; a 2:1 image fills its height.
-	if len(h.raw) != 1 || !strings.Contains(h.raw[0], "a=T,U=1,f=100,q=2,i=16,p=1,c=28,r=7,") {
-		t.Fatalf("the image under the cursor is sent once, placed to fit the pane: %q", h.raw)
+	// The pane's content is 45×7 cells; the image shrinks to its width.
+	if g := h.graphics(); len(g) != 1 || !strings.Contains(g[0], "a=T,U=1,f=100,q=2,i=16,p=1,c=45,r=4,") {
+		t.Fatalf("the image under the cursor is sent once, placed to fit the pane: %q", g)
 	}
 	v := h.m.View().Content
-	if strings.Count(v, string(kitty.Placeholder)) != 28*7 || !strings.Contains(v, "\x1b[38;5;16m") {
+	if strings.Count(v, string(kitty.Placeholder)) != 45*4 || !strings.Contains(v, "\x1b[38;5;16m") {
 		t.Errorf("the pane draws the image with placeholder cells of its ID:\n%q", v)
 	}
 	if strings.Contains(v, "▀") {
@@ -656,53 +711,63 @@ func TestKittyImages(t *testing.T) {
 	}
 
 	h.press("down")
-	if len(h.raw) != 2 || !strings.Contains(h.raw[1], "i=17,p=1,c=7,r=7,") {
-		t.Errorf("another image gets the next ID: %q", h.raw[1:])
+	if g := h.graphics(); len(g) != 2 || !strings.Contains(g[1], "i=17,p=1,c=8,r=2,") {
+		t.Errorf("another image gets another ID, at its own size: %q", g[1:])
 	}
 	h.press("up")
-	if len(h.raw) != 2 {
-		t.Errorf("an image the terminal holds is not sent again: %q", h.raw[2:])
+	if g := h.graphics(); len(g) != 2 {
+		t.Errorf("an image the terminal holds is not sent again: %q", g[2:])
 	}
 
-	h.send(tea.WindowSizeMsg{Width: 100, Height: 9})
-	if got := h.raw[len(h.raw)-1]; got != kittyPlace(16, image.Pt(16, 4)) {
-		t.Errorf("a resize moves the placement without sending the image: %q", got)
+	h.send(tea.WindowSizeMsg{Width: 100, Height: 8})
+	if g := h.graphics(); g[len(g)-1] != kittyPlace(16, image.Pt(39, 3)) {
+		t.Errorf("a resize moves the placement without sending the image: %q", g[len(g)-1])
 	}
-	if v := h.m.View().Content; strings.Count(v, string(kitty.Placeholder)) != 16*4 {
-		t.Errorf("the placeholders follow the new placement:\n%q", v)
+	if strings.Count(h.m.View().Content, string(kitty.Placeholder)) != 39*3 {
+		t.Errorf("the placeholders follow the new placement:\n%q", h.m.View().Content)
 	}
 
 	h.press("enter")
-	if got := h.raw[len(h.raw)-1]; !strings.Contains(got, "a=T,") || !strings.Contains(got, "i=18,") {
-		t.Errorf("an image Detail is sent too: %q", got)
+	if g := h.graphics(); g[len(g)-1] != kittyPlace(16, image.Pt(64, 5)) {
+		t.Errorf("a Detail showing the same image moves its placement: %q", g[len(g)-1])
 	}
-	if !strings.Contains(h.m.View().Content, "\x1b[38;5;18m") {
+	if !strings.Contains(h.m.View().Content, "\x1b[38;5;16m") {
 		t.Error("the Detail draws the image with placeholder cells")
 	}
 
 	release := h.m.ReleaseImages()
-	for _, id := range []int{16, 17, 18} {
+	for _, id := range []int{16, 17} {
 		if !strings.Contains(release, kittyDelete(id)) {
 			t.Errorf("image %d is freed at the end: %q", id, release)
 		}
 	}
 }
 
-func TestKittyImageIDsAreReused(t *testing.T) {
-	h := newHarness(t, pictures())
+func TestPicturesAreLetGo(t *testing.T) {
+	var items []spout.Item
+	for i := range maxPictures + 1 {
+		items = append(items, withDetail(item(fmt.Sprint(i), nil, act("Open", "o/open")), pictureMD(i+2, 2)))
+	}
+	h := newHarness(t, map[string]fakeCommand{
+		"o/files": {root: true, run: func([]string) spout.Outcome { return list(items...) }},
+	})
 	kittyTerminal(h)
 	h.send(tea.WindowSizeMsg{Width: 100, Height: 12})
 	h.press("enter")
-	first := h.m.images[16]
-	h.m.nextImage = lastKittyID
-	h.press("down", "down")
-	if h.m.nextImage != firstKittyID+1 || h.m.images[16] == first || first.id != 0 {
-		t.Fatalf("after the last ID the first is taken again from the image that had it, next = %d", h.m.nextImage)
+	for range maxPictures {
+		h.press("down")
 	}
+	if len(h.m.pictures) != maxPictures || !slices.Contains(h.raw, kittyDelete(16)) {
+		t.Fatalf("past %d pictures the one used longest ago goes, and leaves the terminal, %d kept", maxPictures, len(h.m.pictures))
+	}
+	// Its ID went to the last picture, which is now the one used longest
+	// ago, so coming back to the first takes the ID back.
 	h.raw = nil
-	h.press("up", "up")
-	if len(h.raw) != 1 || !strings.Contains(h.raw[0], "a=T,") || !strings.Contains(h.raw[0], "i=17,") {
-		t.Errorf("an image whose ID was taken is sent again under a new one: %q", h.raw)
+	for range maxPictures {
+		h.press("up")
+	}
+	if g := h.graphics(); len(g) != 2 || g[0] != kittyDelete(16) || !strings.Contains(g[1], "a=T,") || !strings.Contains(g[1], "i=16,") {
+		t.Errorf("a picture let go is read and sent again: %q", g)
 	}
 }
 
@@ -712,8 +777,8 @@ func TestNoKittyWithoutAnswer(t *testing.T) {
 	h.send(tea.WindowSizeMsg{Width: 100, Height: 12})
 	h.press("enter")
 	v := h.m.View().Content
-	if len(h.raw) != 0 || strings.ContainsRune(v, kitty.Placeholder) || !strings.Contains(v, "▀") {
-		t.Errorf("a terminal that does not answer OK gets half blocks, raw = %q:\n%s", h.raw, v)
+	if len(h.graphics()) != 0 || strings.ContainsRune(v, kitty.Placeholder) || !strings.Contains(v, "▀") {
+		t.Errorf("a terminal that does not answer OK gets half blocks, graphics = %q:\n%s", h.graphics(), v)
 	}
 	if h.m.ReleaseImages() != "" {
 		t.Error("nothing is freed when nothing was sent")

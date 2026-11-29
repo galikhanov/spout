@@ -14,11 +14,12 @@ func TestCellsFor(t *testing.T) {
 	}{
 		{image.Pt(1600, 800), image.Pt(40, 10), 40, 30},
 		{image.Pt(1600, 800), image.Pt(20, 5), 40, 5},
-		{image.Pt(10, 10), image.Pt(40, 20), 40, 30},
+		{image.Pt(160, 80), image.Pt(20, 5), 40, 30},
+		{image.Pt(10, 10), image.Pt(1, 1), 40, 30},
 		{image.Pt(1, 1000), image.Pt(1, 30), 40, 30},
 		{image.Pt(0, 0), image.Point{}, 40, 30},
 	} {
-		p := &picture{size: c.size}
+		p := &picture{natural: c.size}
 		if got := p.cellsFor(c.cols, c.rows, cell); got != c.want {
 			t.Errorf("%v in %d×%d cells = %v, want %v", c.size, c.cols, c.rows, got, c.want)
 		}

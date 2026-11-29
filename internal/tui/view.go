@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"path"
 	"strconv"
 	"strings"
 
@@ -16,8 +17,9 @@ import (
 // the search bar and a rule.
 const (
 	maxWarningLines = 5
-	// maxDetailWidth keeps Detail text at a readable measure.
-	maxDetailWidth = 96
+	// maxDocWidth keeps a Detail and the detail pane at a readable measure,
+	// their images included.
+	maxDocWidth = 80
 	// listChrome and detailChrome count the lines a List and a Detail use
 	// for anything but Items or text.
 	listChrome   = 4
@@ -186,9 +188,9 @@ func (m *Model) showsPane(t *step) bool {
 	return t.kind == listView && t.hasDetail && m.width >= minPaneWidth
 }
 
-// paneSplit is the width of the List beside a detail pane; the pane takes
-// the rest but one column, for the rule between them.
-func (m *Model) paneSplit() int { return min(max(m.width*2/5, 30), 64) }
+// paneSplit is the width of the List beside a detail pane, half the
+// window; the pane takes the rest but one column, for the rule between them.
+func (m *Model) paneSplit() int { return m.width / 2 }
 
 // splitLines draws List t on the left and the detail of the Item under its
 // cursor on the right, as Raycast's List.Item.Detail does. Accessories make
@@ -207,61 +209,83 @@ func (m *Model) splitLines(th theme, t *step, dimmed bool) []string {
 }
 
 // paneLines draws the detail of the Item under the cursor of List t, as
-// large as paneBox: its text, wrapped and cut at the bottom, or its image,
-// centred and as large as fits. Until its command finishes, or for an Item
-// with no detail, the pane is blank.
+// large as paneBox and cut at the bottom. For an Item with no detail, the
+// pane is blank.
 func (m *Model) paneLines(th theme, t *step, dimmed bool) []string {
 	it, ok := current(t)
-	if !ok || it.Detail == nil {
+	if !ok || it.Detail == "" {
 		return nil
 	}
-	d := t.details[detailKey(it.Detail)]
-	if d == nil {
-		return nil
-	}
-	mx := m.margin()
 	cw, ch := m.paneBox()
-	pad := strings.Repeat(" ", mx)
+	pad := strings.Repeat(" ", m.margin())
 	out := []string{""}
-	if d.picture != nil {
-		for _, l := range m.pictureLines(d.picture, cw, ch, th) {
-			out = append(out, pad+strings.Repeat(" ", max(0, (cw-width(l))/2))+l)
-		}
-		return out
-	}
-	style := lipgloss.NewStyle()
-	switch {
-	case d.out.ExitCode != 0:
-		style = fg(th.danger)
-	case dimmed:
-		style = fg(th.subtle)
-	}
-	text := strings.NewReplacer("\r\n", "\n", "\r", "", "\t", "    ").Replace(m.clean(d.out.Text))
-	for _, l := range strings.Split(ansi.Wrap(ansi.Strip(text), cw, ""), "\n") {
+	for _, l := range m.docLines(t.docFor(it.Detail), cw, ch, th, dimmed) {
 		if len(out) > ch {
 			break
 		}
-		out = append(out, pad+style.Render(l))
+		out = append(out, pad+l)
 	}
 	return out
 }
 
 // paneBox is the size in cells of the detail pane's content, inside its
-// margins and below its blank first line.
+// margins and below its blank first line, and at most maxDocWidth wide.
 func (m *Model) paneBox() (int, int) {
 	pw := m.width - m.paneSplit() - 1
 	rows := max(0, m.height-listChrome)
-	return max(1, pw-2*m.margin()), max(0, rows-1)
+	return max(1, min(pw-2*m.margin(), maxDocWidth)), max(0, rows-1)
+}
+
+// docLines draws d cols cells wide, with its images at most rows lines
+// tall. An image Spout is still reading takes no lines yet, and one it cannot
+// read is named instead. A dimmed document shows its text in one colour.
+func (m *Model) docLines(d *document, cols, rows int, th theme, dimmed bool) []string {
+	var out []string
+	for _, p := range d.layout(cols, m.dark, m.graphemes) {
+		if p.image == "" {
+			l := p.text
+			if dimmed {
+				l = fg(th.subtle).Render(ansi.Strip(l))
+			}
+			out = append(out, l)
+			continue
+		}
+		pad := strings.Repeat(" ", p.indent)
+		pic := m.pictures[p.image]
+		switch {
+		case pic == nil:
+		case pic.err != nil:
+			out = append(out, pad+fg(th.muted).Render(ansi.Truncate(imageName(p)+": "+pic.err.Error(), cols-p.indent, "…")))
+		default:
+			for _, l := range m.pictureLines(pic, cols-p.indent, rows, th) {
+				out = append(out, pad+l)
+			}
+		}
+	}
+	return out
+}
+
+// imageName is how an image that cannot be shown is named: by its alt text,
+// or else its file name.
+func imageName(p part) string {
+	switch {
+	case p.alt != "":
+		return p.alt
+	case strings.HasPrefix(p.image, "data:"):
+		return "image"
+	}
+	return path.Base(p.image)
 }
 
 // pictureLines draws p in at most cols×rows cells: as placeholder cells
 // once the terminal holds it placed at that size, and with half blocks
 // otherwise.
 func (m *Model) pictureLines(p *picture, cols, rows int, th theme) []string {
-	if m.drawsKitty() && p.id != 0 && p.placed == p.cellsFor(cols, rows, m.cell) {
+	size := p.cellsFor(cols, rows, m.cell)
+	if m.drawsKitty() && p.id != 0 && p.placed == size {
 		return placeholders(p.id, p.placed)
 	}
-	return p.draw(cols, rows, m.dark, th.color)
+	return p.draw(size, m.dark, th.color)
 }
 
 // listLines draws the warnings and the visible Items of List t, w cells
@@ -357,19 +381,14 @@ func (m *Model) row(it spout.Item, hl []int, selected bool, look rowLook, w int,
 
 // detailWidth is the width Detail text wraps at.
 func (m *Model) detailWidth() int {
-	return max(1, min(m.width-2*m.margin(), maxDetailWidth))
+	return max(1, min(m.width-2*m.margin(), maxDocWidth))
 }
 
 func (m *Model) detailRows() int { return max(1, m.height-detailChrome) }
 
-// detailLines is t's text wrapped to the Detail width, or its image drawn as
-// large as fits on screen.
+// detailLines is Detail t laid out at the Detail width.
 func (m *Model) detailLines(t *step) []string {
-	if t.image != nil {
-		return m.pictureLines(t.image, m.detailWidth(), m.detailRows(), newTheme(m.dark, m.profile))
-	}
-	text := strings.NewReplacer("\r\n", "\n", "\r", "", "\t", "    ").Replace(m.clean(t.text))
-	return strings.Split(ansi.Wrap(text, m.detailWidth(), ""), "\n")
+	return m.docLines(t.doc, m.detailWidth(), m.detailRows(), newTheme(m.dark, m.profile), false)
 }
 
 // detailView draws the visible text of Detail t, with a scroll thumb at the

@@ -78,37 +78,26 @@ type step struct {
 	panelOffset int
 	confirm     spout.Action
 
-	// details holds the Item details shown so far, by detailKey, until the
+	// docs holds the Item details shown so far, by their text, until the
 	// List is replaced. hasDetail says whether any of its Items has one,
 	// which gives the List a detail pane.
-	details   map[string]*itemDetail
+	docs      map[string]*document
 	hasDetail bool
 
 	text     string
-	image    *picture
+	doc      *document
 	exitCode int
 	scroll   int
 }
 
-// itemDetail is the outcome of an Item's detail command, as the pane next to
-// its List shows it.
-type itemDetail struct {
-	out     spout.Outcome
-	picture *picture
-}
-
-// detailKey identifies an Item's detail by what it runs, so Items that show
-// the same detail share it.
-func detailKey(a *spout.Action) string {
-	return a.Command + "\x00" + strings.Join(a.Args, "\x00")
-}
-
-// detailRun is the detail command running for the Item under the cursor.
-type detailRun struct {
-	id     int
-	key    string
-	step   *step
-	cancel context.CancelFunc
+// docFor is the document of detail, an Item's detail in List t.
+func (t *step) docFor(detail string) *document {
+	d := t.docs[detail]
+	if d == nil {
+		d = newDocument(detail, false)
+		t.docs[detail] = d
+	}
+	return d
 }
 
 // runKind says what happens when a run finishes.
@@ -139,11 +128,11 @@ type (
 	runDoneMsg struct {
 		id  int
 		out spout.Outcome
-		pic *picture
 	}
-	detailDoneMsg struct {
-		id  int
-		out spout.Outcome
+	// pictureLoadedMsg is the picture read from src, the destination of a
+	// Markdown image.
+	pictureLoadedMsg struct {
+		src string
 		pic *picture
 	}
 	spinnerShowMsg  struct{ id int }
@@ -175,14 +164,18 @@ type Model struct {
 	kitty bool
 	cell  image.Point
 
-	// images holds the picture the terminal keeps under each kitty image
-	// ID, and nextImage is the ID to take next, once all are taken.
-	images    [lastKittyID + 1]*picture
-	nextImage int
+	// pictures holds the images of documents by their destination, and
+	// recent their destinations from the one used longest ago, which goes
+	// first when there are more than maxPictures. loading is the
+	// destination being read, as one is at a time.
+	pictures map[string]*picture
+	recent   []string
+	loading  string
+	// images holds the picture the terminal keeps under each kitty image ID.
+	images [lastKittyID + 1]*picture
 
 	run       *running
 	nextRunID int
-	detail    *detailRun
 	frame     int
 
 	toast   string
@@ -214,7 +207,7 @@ func New(reg *spout.Registry, dir string) *Model {
 		dark:          true,
 		profile:       colorprofile.TrueColor,
 		cell:          image.Pt(8, 16),
-		nextImage:     firstKittyID,
+		pictures:      map[string]*picture{},
 		after: func(d time.Duration, msg tea.Msg) tea.Cmd {
 			return tea.Tick(d, func(time.Time) tea.Msg { return msg })
 		},
@@ -235,8 +228,8 @@ func (m *Model) Message() string { return m.message }
 func rootStep(reg *spout.Registry, dir string) *step {
 	roots := reg.RootCommands()
 	if len(roots) == 0 {
-		return &step{title: "Spout", kind: detailView, exitCode: 1,
-			text: fmt.Sprintf("No root commands in %s.\n\nAdd a command folder there whose main file has a line containing @spout.root.", dir)}
+		text := fmt.Sprintf("No root commands in %s.\n\nAdd a command folder there whose main file has a line containing @spout.root.", dir)
+		return &step{title: "Spout", kind: detailView, exitCode: 1, text: text, doc: newDocument(text, true)}
 	}
 	items := make([]spout.Item, len(roots))
 	for i, c := range roots {
@@ -248,21 +241,21 @@ func rootStep(reg *spout.Registry, dir string) *step {
 	return s
 }
 
-// newStep turns the outcome of running command, and the picture it printed,
-// into a view titled title.
-func (m *Model) newStep(title, command string, args []string, out spout.Outcome, pic *picture) *step {
+// newStep turns the outcome of running command into a view titled title. A
+// Detail shows Markdown, or an error as plain text.
+func (m *Model) newStep(title, command string, args []string, out spout.Outcome) *step {
 	s := &step{title: title, command: command, args: args}
 	switch out.Kind {
 	case spout.ShowList:
 		s.kind = listView
 		s.items = out.Items
 		s.matches = filter(s.items, "")
-		s.details = map[string]*itemDetail{}
-		s.hasDetail = slices.ContainsFunc(s.items, func(it spout.Item) bool { return it.Detail != nil })
+		s.docs = map[string]*document{}
+		s.hasDetail = slices.ContainsFunc(s.items, func(it spout.Item) bool { return it.Detail != "" })
 	default:
 		s.kind = detailView
 		s.text = out.Text
-		s.image = pic
+		s.doc = newDocument(out.Text, out.ExitCode != 0)
 		s.exitCode = out.ExitCode
 	}
 	return s
@@ -289,15 +282,15 @@ func (m *Model) Init() tea.Cmd {
 	return tea.Batch(tea.RequestBackgroundColor, tea.Raw(kittyQuery))
 }
 
-// Update handles msg, then starts the detail command of the Item now under
-// the cursor if its detail pane has nothing to show for it yet, and sends
-// the terminal the image on screen if the terminal draws images itself.
+// Update handles msg, then starts reading the next image the view shows
+// that Spout does not have yet, and sends the terminal the images on screen
+// if the terminal draws images itself.
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	_, cmd := m.update(msg)
-	if d := m.syncDetail(); d != nil {
-		cmd = tea.Batch(cmd, d)
+	if l := m.syncPictures(); l != nil {
+		cmd = tea.Batch(cmd, l)
 	}
-	if i := m.syncImage(); i != nil {
+	if i := m.syncImages(); i != nil {
 		cmd = tea.Batch(cmd, i)
 	}
 	return m, cmd
@@ -321,54 +314,131 @@ func (m *Model) drawsKitty() bool {
 	return m.kitty && m.profile >= colorprofile.ANSI256
 }
 
-// shownPicture is the picture on screen and the cells it may take.
-func (m *Model) shownPicture() (*picture, int, int) {
+// shownDocument is the document on screen and the cells it may take: a
+// Detail's, or the detail of the Item under the cursor in a List's pane.
+func (m *Model) shownDocument() (*document, int, int) {
 	t := m.top()
 	switch {
-	case t.kind == detailView && t.image != nil:
-		return t.image, m.detailWidth(), m.detailRows()
-	case t.kind == listView && m.showsPane(t):
-		it, ok := current(t)
-		if !ok || it.Detail == nil {
-			return nil, 0, 0
-		}
-		if d := t.details[detailKey(it.Detail)]; d != nil && d.picture != nil {
+	case t.kind == detailView:
+		return t.doc, m.detailWidth(), m.detailRows()
+	case m.showsPane(t):
+		if it, ok := current(t); ok && it.Detail != "" {
 			cols, rows := m.paneBox()
-			return d.picture, cols, rows
+			return t.docFor(it.Detail), cols, rows
 		}
 	}
 	return nil, 0, 0
 }
 
-// syncImage sends the terminal the picture on screen, or a placement of the
-// size it now takes, when the terminal draws images itself. A picture is
-// sent once and keeps its ID until the IDs run out and another takes it.
-func (m *Model) syncImage() tea.Cmd {
+// shownPicture is a picture on screen and its size in cells.
+type shownPicture struct {
+	pic  *picture
+	size image.Point
+}
+
+// shownPictures are the pictures of the document on screen that Spout has
+// read, each once, at the size the first of its images takes.
+func (m *Model) shownPictures() []shownPicture {
+	d, cols, rows := m.shownDocument()
+	if d == nil {
+		return nil
+	}
+	var out []shownPicture
+	for _, p := range d.layout(cols, m.dark, m.graphemes) {
+		pic := m.pictures[p.image]
+		if p.image == "" || pic == nil || pic.err != nil ||
+			slices.ContainsFunc(out, func(s shownPicture) bool { return s.pic == pic }) {
+			continue
+		}
+		out = append(out, shownPicture{pic, pic.cellsFor(cols-p.indent, rows, m.cell)})
+	}
+	return out
+}
+
+// syncPictures starts reading the first image of the document on screen
+// that Spout does not have, unless it is reading one already, and marks the
+// ones it has as just used.
+func (m *Model) syncPictures() tea.Cmd {
+	d, cols, _ := m.shownDocument()
+	if d == nil {
+		return nil
+	}
+	var missing string
+	for _, src := range d.images(cols, m.dark, m.graphemes) {
+		if _, ok := m.pictures[src]; ok {
+			m.used(src)
+		} else if missing == "" {
+			missing = src
+		}
+	}
+	if missing == "" || m.loading != "" {
+		return nil
+	}
+	m.loading = missing
+	kitty := m.drawsKitty()
+	return func() tea.Msg {
+		img, err := loadImage(missing)
+		if err != nil {
+			return pictureLoadedMsg{missing, &picture{err: err}}
+		}
+		return pictureLoadedMsg{missing, prepare(img, kitty)}
+	}
+}
+
+// used moves src to the end of the pictures used longest ago.
+func (m *Model) used(src string) {
+	if i := slices.Index(m.recent, src); i >= 0 && i < len(m.recent)-1 {
+		m.recent = append(slices.Delete(m.recent, i, i+1), src)
+	}
+}
+
+// addPicture keeps p as the picture of src. When that makes too many, it
+// lets go of the one used longest ago and frees it in the terminal.
+func (m *Model) addPicture(src string, p *picture) tea.Cmd {
+	if _, ok := m.pictures[src]; !ok {
+		m.recent = append(m.recent, src)
+	}
+	m.pictures[src] = p
+	var cmds []tea.Cmd
+	for len(m.recent) > maxPictures {
+		old := m.pictures[m.recent[0]]
+		delete(m.pictures, m.recent[0])
+		m.recent = m.recent[1:]
+		if old.id != 0 {
+			m.images[old.id] = nil
+			cmds = append(cmds, tea.Raw(kittyDelete(old.id)))
+		}
+	}
+	return tea.Batch(cmds...)
+}
+
+// syncImages sends the terminal the pictures on screen, or placements of the
+// sizes they now take, when the terminal draws images itself. A picture is
+// sent once and keeps its ID while Spout keeps it.
+func (m *Model) syncImages() tea.Cmd {
 	if !m.drawsKitty() {
 		return nil
 	}
-	p, cols, rows := m.shownPicture()
-	if p == nil || p.png == nil {
-		return nil
+	var cmds []tea.Cmd
+	for _, s := range m.shownPictures() {
+		p := s.pic
+		if p.png == nil || s.size == (image.Point{}) || (p.id != 0 && p.placed == s.size) {
+			continue
+		}
+		p.placed = s.size
+		if p.id != 0 {
+			cmds = append(cmds, tea.Raw(kittyPlace(p.id, s.size)))
+			continue
+		}
+		id := slices.Index(m.images[firstKittyID:], nil)
+		if id < 0 {
+			continue
+		}
+		id += firstKittyID
+		m.images[id], p.id = p, id
+		cmds = append(cmds, tea.Raw(kittyTransmit(id, p.png, s.size)))
 	}
-	size := p.cellsFor(cols, rows, m.cell)
-	if size == (image.Point{}) || (p.id != 0 && p.placed == size) {
-		return nil
-	}
-	p.placed = size
-	if p.id != 0 {
-		return tea.Raw(kittyPlace(p.id, size))
-	}
-	id := m.nextImage
-	m.nextImage++
-	if m.nextImage > lastKittyID {
-		m.nextImage = firstKittyID
-	}
-	if old := m.images[id]; old != nil {
-		old.id, old.placed = 0, image.Point{}
-	}
-	m.images[id], p.id = p, id
-	return tea.Raw(kittyTransmit(id, p.png, size))
+	return tea.Batch(cmds...)
 }
 
 func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -377,11 +447,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 		m.input.SetWidth(max(1, m.width))
 		m.ensureVisible()
-		if m.kitty {
-			// A new window size may come with a new font size.
-			return m, tea.Raw(cellSizeQuery)
-		}
-		return m, nil
+		// A new window size may come with a new font size, which changes
+		// the cells an image takes.
+		return m, tea.Raw(cellSizeQuery)
 	case uv.KittyGraphicsEvent:
 		if msg.Options.ID == kittyQueryID && string(msg.Payload) == "OK" {
 			m.kitty = true
@@ -399,18 +467,12 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		r := m.run
 		m.run = nil
 		r.cancel()
-		return m, m.finish(r, msg.out, msg.pic)
-	case detailDoneMsg:
-		d := m.detail
-		if d == nil || msg.id != d.id {
-			return m, nil
+		return m, m.finish(r, msg.out)
+	case pictureLoadedMsg:
+		if msg.src == m.loading {
+			m.loading = ""
 		}
-		m.detail = nil
-		d.cancel()
-		if msg.out.Kind != spout.Canceled {
-			d.step.details[d.key] = newItemDetail(d.key, msg.out, msg.pic)
-		}
-		return m, nil
+		return m, m.addPicture(msg.src, msg.pic)
 	case spinnerShowMsg:
 		if m.run != nil && m.run.id == msg.id {
 			m.run.spinner = true
@@ -611,63 +673,11 @@ func (m *Model) start(r *running, name string, args []string) tea.Cmd {
 	r.cancel = cancel
 	m.run = r
 	m.frame = 0
-	execute, id, kitty := m.execute, r.id, m.drawsKitty()
+	execute, id := m.execute, r.id
 	return tea.Batch(
-		func() tea.Msg {
-			out, pic := prepare(execute(ctx, name, args), kitty)
-			return runDoneMsg{id: id, out: out, pic: pic}
-		},
+		func() tea.Msg { return runDoneMsg{id: id, out: execute(ctx, name, args)} },
 		m.after(spinnerDelay, spinnerShowMsg{id}),
 	)
-}
-
-// syncDetail starts the detail command of the Item under the cursor when the
-// top List shows a detail pane and has not shown that Item's detail yet. Only
-// one detail command runs at a time: moving on stops the previous one.
-func (m *Model) syncDetail() tea.Cmd {
-	t := m.top()
-	var want *spout.Action
-	if it, ok := current(t); ok && m.showsPane(t) {
-		want = it.Detail
-	}
-	key := ""
-	if want != nil {
-		key = detailKey(want)
-		if _, done := t.details[key]; done {
-			want = nil
-		}
-	}
-	if d := m.detail; d != nil {
-		if want != nil && d.key == key && d.step == t {
-			return nil
-		}
-		d.cancel()
-		m.detail = nil
-	}
-	if want == nil {
-		return nil
-	}
-	m.nextRunID++
-	ctx, cancel := context.WithCancel(context.Background())
-	m.detail = &detailRun{id: m.nextRunID, key: key, step: t, cancel: cancel}
-	execute, id, name, args, kitty := m.execute, m.nextRunID, want.Command, want.Args, m.drawsKitty()
-	return func() tea.Msg {
-		out, pic := prepare(execute(ctx, name, args), kitty)
-		return detailDoneMsg{id: id, out: out, pic: pic}
-	}
-}
-
-func newItemDetail(key string, out spout.Outcome, pic *picture) *itemDetail {
-	d := &itemDetail{out: out}
-	switch {
-	case out.Kind == spout.ShowDetail:
-		d.picture = pic
-	default:
-		name, _, _ := strings.Cut(key, "\x00")
-		d.out = spout.Outcome{Kind: spout.ShowDetail, ExitCode: 1,
-			Text: name + " is not a @spout.output detail command, so it cannot show an Item detail"}
-	}
-	return d
 }
 
 func (m *Model) cancelRun() {
@@ -677,18 +687,18 @@ func (m *Model) cancelRun() {
 	}
 }
 
-// finish acts on the outcome of run r and the picture it printed.
-func (m *Model) finish(r *running, out spout.Outcome, pic *picture) tea.Cmd {
+// finish acts on the outcome of run r.
+func (m *Model) finish(r *running, out spout.Outcome) tea.Cmd {
 	if out.Kind == spout.Canceled {
 		return nil
 	}
 	if r.kind == rerunRun {
-		m.replaceTop(out, pic)
+		m.replaceTop(out)
 		return m.showToast(r.message)
 	}
 	if out.Kind != spout.Finish {
 		m.leave()
-		m.stack = append(m.stack, m.newStep(r.picked.Title, r.name, r.args, out, pic))
+		m.stack = append(m.stack, m.newStep(r.picked.Title, r.name, r.args, out))
 		m.enter()
 		return nil
 	}
@@ -708,9 +718,9 @@ func (m *Model) finish(r *running, out spout.Outcome, pic *picture) tea.Cmd {
 
 // replaceTop swaps the top view for the re-run result of its command, keeping
 // the search text and the cursor's Item.
-func (m *Model) replaceTop(out spout.Outcome, pic *picture) {
+func (m *Model) replaceTop(out spout.Outcome) {
 	old := m.top()
-	s := m.newStep(old.title, old.command, old.args, out, pic)
+	s := m.newStep(old.title, old.command, old.args, out)
 	if s.kind == listView && old.kind == listView {
 		s.search, s.searchPos = old.search, old.searchPos
 		s.matches = filter(s.items, s.search)

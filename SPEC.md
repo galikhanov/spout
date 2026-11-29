@@ -24,7 +24,11 @@ example/demo  ──Pick a color──▶  example/demo-colors  ──Show──
 # @spout.action message "Show" spout/detail {1}
 # @spout.action text "Copy" spout/copy-to-clipboard {1}
 # @spout.action colors "Pick a color" example/demo-colors
-printf 'message\tShow a message\tHello from Spout!\\nThis is the second line.\n'
+# The image's path is absolute, as Spout reads relative paths from its own
+# working directory.
+dir=$(cd "$(dirname "$0")" && pwd)
+message='# Hello from Spout!\n\nThis Detail is **Markdown**, with *emphasis*, `code` and [links](https://github.com).\n\n- Lists\n- quotes\n- and images:\n\n![A sunset](<'"$dir"'/data/sunset.png>)\n\n> Every line break is kept,\n> as in a GitHub comment.'
+printf 'message\tShow a message\t%s\n' "$message"
 printf 'text\tCopy "hello" to the clipboard\thello\n'
 printf 'colors\tPick a color\tred, green or blue\n'
 ```
@@ -92,15 +96,16 @@ kind<TAB>field1<TAB>field2…<TAB>arg1<TAB>arg2…
 | `subtitle` | Shown dim after the title. Not matched. |
 | `keywords` | Words separated by spaces. Matched together with the title, never shown. |
 | `accessories` | Shown dim and right-aligned, such as `0.0% CPU · 1 MB`. Not matched. |
+| `detail` | Markdown that describes the Item in a pane next to the List (see *Item detail*). Not matched. |
 
-Fields are plain text: ANSI escape sequences are removed, and decoded tabs and newlines are shown as spaces. An empty field means the Item does not have it.
+Fields are plain text: ANSI escape sequences are removed, and decoded tabs and newlines are shown as spaces. `detail` is the exception: it keeps its decoded tabs and newlines, and is cut to 8 KB, ending with `…`, when it is longer. An empty field means the Item does not have it.
 
 The output is an error (see *Running a command*) if any line:
 
 - has no tab,
 - names a kind the producer does not declare,
 - has fewer columns than its kind's fields need,
-- has fewer arguments than its kind's actions and detail use, or
+- has fewer arguments than its kind's actions use, or
 - has an empty title.
 
 ## Actions
@@ -120,7 +125,7 @@ An action is what an Item does: a title, the command it runs and that command's 
 |---|---|
 | `{1}`, `{2}`, … | The Item's first, second, … argument. |
 | `{@}` | All of the Item's arguments, each as its own argument. Only allowed as a whole argument, and not in the title. |
-| `{title}`, `{subtitle}`, `{keywords}`, `{accessories}` | That field of the Item. The kind must declare it. |
+| `{title}`, `{subtitle}`, `{keywords}`, `{accessories}`, `{detail}` | That field of the Item. The kind must declare it. |
 | `{{`, `}}` | A literal `{` or `}`. |
 
 An action does not care what its command outputs. If the command is final, it finishes the chain (see *Toast and HUD*). If it prints Items, Spout pushes its List: that is how one List leads to the next.
@@ -129,31 +134,21 @@ The first action of a kind is its primary action, run with Enter. The second, if
 
 ## Item detail
 
-A kind can also declare a detail: a command that describes an Item of that kind in a pane next to the List, like Raycast's `List.Item.Detail`.
+A kind that declares the `detail` field gives each Item a detail: Markdown that describes it in a pane next to the List, like Raycast's `List.Item.Detail`. The pane shows it as a Detail shows a command's output (see *Detail*), images included, so a preview is an image:
 
 ```sh
-# @spout.detail <kind> <command> [<arg>…]
+# @spout.item screenshot title subtitle accessories detail
 ```
 
-- The value is read like an `@spout.action` value without the flags and the title: the command, then its arguments, which are templates with the same placeholders.
-- The command is a `@spout.output detail` command, such as `spout/detail`. The pane shows what it prints as a Detail does: text, or an image (see *Detail*).
-- Spout runs it when an Item of that kind comes under the cursor, and only while the pane is on screen (see *List*). The result is kept while the List lasts, so coming back to an Item does not run its detail again. A detail command still running when the cursor moves on is stopped. When a List re-runs after a `toast` command, its details run again.
-- A kind has at most one detail. Kinds without one show a blank pane.
+`example/screenshots` prints each screenshot's path as the detail's image, and again as the argument its actions use:
 
-`example/screenshots` shows each screenshot next to the List:
-
-```sh
-# @spout.item screenshot title subtitle accessories
-# @spout.detail screenshot example/screenshot-detail {1}
+```
+screenshot<TAB>Screenshot 2026-11-27 at 14.59.25<TAB>~/screenshots<TAB>221 KB<TAB>![](</Users/me/screenshots/Screenshot 2026-11-27 at 14.59.25.png>)<TAB>/Users/me/screenshots/Screenshot 2026-11-27 at 14.59.25.png
 ```
 
-`example/screenshot-detail/main.sh` (shortened)
-
-```sh
-#!/bin/sh
-# @spout.output detail
-cat "$1"
-```
+- The detail is printed with the Item, so it costs nothing to show and must be cheap to produce. For anything slow or long, the kind declares an action that pushes a Detail instead, which also scrolls.
+- The pane shows the detail of the Item under the cursor only, cut at the bottom; it does not scroll. An Item with an empty detail leaves the pane blank.
+- `<path>` in angle brackets lets a path contain spaces, as Markdown allows.
 
 ## Commands
 
@@ -184,7 +179,6 @@ Headers are read from the top of the `main` file, the header block. It ends at t
 | `@spout.root [--confirm] [<title> [<action title>]]` | Lists the command on the root List, as an Item titled `<title>` with one action titled `<action title>`, and runs it from there with no arguments. The title defaults to the command name and the action title to `Open`. The value is split into words like an `@spout.action` value, so a title with spaces is quoted. `--confirm` works as it does there and needs an action title, which the Alert asks with. A root command has no Item, so its titles cannot use placeholders; `{{` and `}}` still stand for `{` and `}`. |
 | `@spout.item <kind> <field>…` | Declares one kind of Item this command prints: its name and its fields, in column order. A kind name uses `a-z`, `0-9` and `-`. Repeat the header for each kind. Required when the command's output is `list`, and not allowed otherwise. |
 | `@spout.action <kind> …` | Declares one action of a kind (see *Actions*). Repeat it for each action, in order. Every kind needs at least one. |
-| `@spout.detail <kind> <command> [<arg>…]` | Declares the detail of a kind (see *Item detail*). At most one per kind. |
 | `@spout.output list\|detail\|toast\|hud` | Where Spout shows what the command prints, and so where it goes next. Defaults to `list` (see *Running a command*). |
 
 At startup Spout warns, on the root List, about the following. The declaration a warning is about is ignored:
@@ -193,11 +187,9 @@ At startup Spout warns, on the root List, about the following. The declaration a
 - `@spout.root` declarations that are malformed, repeated, use an unknown flag or placeholders, or use `--confirm` without an action title; a malformed one leaves the command off the root List,
 - `@spout.item` declarations that are malformed, repeat a kind, name an unknown field or leave out `title`,
 - `@spout.action` declarations that are malformed, name an undeclared kind, use an unknown flag or placeholder, or use a field their kind does not declare,
-- `@spout.detail` declarations that are malformed in the same ways, use a flag, or repeat a kind's detail,
-- details whose command's `@spout.output` is not `detail`,
 - kinds with no action, which are dropped,
 - `list` commands that declare no kinds, and commands of any other output that declare some,
-- any command an action or detail runs that is not installed.
+- any command an action runs that is not installed.
 
 Together, the `@spout.action` headers form the dependency graph of the installed commands.
 
@@ -208,8 +200,8 @@ Spout runs the command's `main` file with its arguments and captures stdout and 
 | Exit | `@spout.output` | Prints | Result |
 |---|---|---|---|
 | 0 | `toast`, `hud` | anything | The trimmed stdout is the result message (see *Toast and HUD*). |
-| 0 | `detail` | a PNG, JPEG or GIF image | A Detail showing the image. An image that cannot be read is an error Detail. |
-| 0 | `detail` | anything else | A Detail showing stdout, without its trailing newlines. |
+| 0 | `detail` | text | A Detail showing stdout as Markdown, without its trailing newlines (see *Detail*). |
+| 0 | `detail` | binary data, such as an image | Detail explaining that an image is shown with Markdown, such as `![](/path/to/image.png)`. |
 | 0 | `list` | Items only, all of declared kinds | A List of those Items. |
 | 0 | `list` | Items of kinds it does not declare | Detail listing the undeclared kinds. |
 | 0 | `list` | empty | A List showing the EmptyView "No results". |
@@ -257,7 +249,7 @@ Typing filters the Items. The search text is split on spaces, and an Item is sho
 
 When the search text matches nothing, the EmptyView "No matches" is shown and Enter does nothing.
 
-When any Item of a List has a detail and the window is at least 72 columns wide, the List shares the screen with the detail pane, as Raycast's List does when it shows details. The search bar keeps the full width. Below it, the Items take the left two fifths of the width, between 30 and 64 columns, without their accessories; a rule separates them from the pane, which takes the rest. The pane shows the detail of the Item under the cursor: text wrapped to its width and cut at the bottom, an error in the error colour, or an image centred and as large as fits. It is blank while the detail command runs and for an Item without a detail. A narrower window shows no pane and runs no detail commands.
+When any Item of a List has a detail and the window is at least 72 columns wide, the List shares the screen with the detail pane, as Raycast's List does when it shows details. The search bar keeps the full width. Below it, the Items take the left half of the width, without their accessories; a rule separates them from the pane, which takes the rest. The pane shows the detail of the Item under the cursor, as a Detail would at the pane's width, at most 80 columns as in a Detail, cut at the bottom (see *Item detail*). A narrower window shows no pane.
 
 | Key | Does |
 |---|---|
@@ -281,12 +273,21 @@ The actions of the Item under the cursor, in a box over the bottom right of the 
 
 ### Detail
 
-Full-screen plain text: the output of a `@spout.output detail` command such as `spout/detail`, an error, or the message about missing root commands.
+Full-screen text, which scrolls. The output of a `@spout.output detail` command, such as `spout/detail`, is Markdown. Errors, and the message about missing root commands, are plain text, so that output quoted in them is shown as it is.
 
-When a `@spout.output detail` command prints an image, the Detail, or the List's detail pane, shows the image instead, as large as fits.
+Markdown is GitHub's: headings, emphasis, lists, quotes, code, tables and links, rendered for the terminal and wrapped to the Detail's width, at most 80 columns, which keeps lines readable on a wide screen. As in a GitHub comment, every line break is kept, so text that was not written as Markdown keeps its lines.
 
-- **Terminals with the kitty graphics protocol** draw the image themselves, at full resolution. At startup Spout asks the terminal whether it has the protocol, and asks for its cell size in pixels. If the terminal answers, Spout sends it each image the first time the image is on screen, as a PNG at most 1280 pixels on its longer side. Spout then draws the image with the protocol's Unicode placeholder cells, which the terminal fills with the image. Each image is sent once, and a resize only moves it. Spout frees the images when it exits. This needs 256 colours or more, because a placeholder carries its image's ID as a colour. Kitty, Ghostty, and terminals built on Ghostty, such as Rex, have the protocol; tmux does not pass it through.
-- **Any other terminal** gets half blocks. Each cell is a `▀` whose two colours are two pixels, one above the other, so it works in any terminal that shows 24-bit or 256 colours. Transparent pixels are blended with black on a dark background and white on a light one. Without colour, a line such as `Image, 2922 × 1392` stands in for the image.
+An image, `![alt](destination)`, is drawn where it appears, as a block of its own: the text before and after it on the same line moves to lines of its own. In a table cell, which is one line high, its alt text stands in for it.
+
+- The destination is a local file, as a path or a `file:` URL, or a `data:` URI. A relative path is relative to Spout's working directory, which is the commands' too. Spout reads PNG, JPEG and GIF.
+- An image is drawn at its own size, one image pixel to a screen pixel, as the terminal reports its cell size. An image wider than the text, which is at most 80 columns, or taller than the screen or pane, shrinks to fit, keeping its proportions. A smaller image is never enlarged.
+- Spout reads the images on screen in the background, one at a time; an image takes no room until it is read. It keeps the last 32 it showed.
+- An image that cannot be read, or another kind of URL, is named by its alt text or file name, with the reason, in place of the image.
+
+How the image is drawn depends on the terminal:
+
+- **Terminals with the kitty graphics protocol** draw the image themselves, at full resolution. At startup Spout asks the terminal whether it has the protocol. If the terminal answers, Spout sends it each image the first time the image is on screen, as a PNG at most 1280 pixels on its longer side. Spout then draws the image with the protocol's Unicode placeholder cells, which the terminal fills with the image. Each image is sent once, and a resize only moves it. Spout frees an image when it lets go of it, and all of them when it exits. This needs 256 colours or more, because a placeholder carries its image's ID as a colour. Kitty, Ghostty, and terminals built on Ghostty, such as Rex, have the protocol; tmux does not pass it through.
+- **Any other terminal** gets half blocks, in the same cells. Each cell is a `▀` whose two colours are two pixels, one above the other, so it works in any terminal that shows 24-bit or 256 colours. Transparent pixels are blended with black on a dark background and white on a light one. Without colour, a line such as `Image, 2922 × 1392` stands in for the image.
 
 | Key | Does |
 |---|---|
@@ -312,14 +313,14 @@ Built-ins are ordinary commands of the `spout` owner, written in shell like any 
 | `spout/copy-to-clipboard <text>` | Copies the text with `pbcopy`, `wl-copy` or `xclip`, falling back to OSC 52. Its message is "Copied to the clipboard". | `@spout.output hud` |
 | `spout/copy-file-to-clipboard <path>` | Copies a file. Images (PNG, JPEG, GIF, TIFF on macOS; any `image/*` type on Linux) are copied as image data, so they paste into chats and editors; other files are copied as a file. Uses AppleScript on macOS and `wl-copy` or `xclip` on Linux. Its message is "Copied to the clipboard". | `@spout.output hud` |
 | `spout/reveal <path>` | Shows a file or folder selected in the file manager: `open -R` on macOS, the `org.freedesktop.FileManager1` D-Bus interface on Linux, falling back to opening the folder that holds it. | `@spout.output hud` |
-| `spout/detail <text>…` | Shows its arguments, one per line, in a Detail. | `@spout.output detail` |
+| `spout/detail <text>…` | Shows its arguments, one per line, in a Detail. They are Markdown, like any Detail. | `@spout.output detail` |
 
 The root List is not a command. Spout builds it from the root commands it found.
 
 ## Implementation
 
 - Written in Go, built as a single binary called `spout`, and released under the MIT license.
-- The UI uses Bubble Tea and Lip Gloss; matching uses `github.com/sahilm/fuzzy`.
+- The UI uses Bubble Tea and Lip Gloss, and Glamour for Markdown; matching uses `github.com/sahilm/fuzzy`.
 - Reads commands from `~/.config/spout/commands/`, or from `$XDG_CONFIG_HOME/spout/commands/` when that variable is set.
 - Writes the built-ins to `builtins/<hash>/` in its cache folder: `$XDG_CACHE_HOME/spout/` when that variable is set, otherwise the system's, such as `~/Library/Caches/spout/` on macOS. The hash names the version of their files, so a newer binary never runs an older copy. The built-ins' sources live in `internal/spout/builtins/`.
 - The examples in this repository live in `examples/commands/example/`, so linking `~/.config/spout/commands` to `examples/commands` installs them.
@@ -333,17 +334,17 @@ These are deliberately out of v1. Each can be added later without breaking exist
   - A live List that re-runs its producer on every keypress, with a debounce. The calculator needs this. It is also how a producer would match fields other than the title and keywords.
 - **Action shortcuts:** keys for actions past the second, like Raycast's `shortcut`, as another `@spout.action` flag.
 - **Per-Item actions:** hiding some of a kind's actions on one Item. Today a producer declares a second kind instead.
-- **Item detail:** metadata rows below the text or image, like Raycast's `List.Item.Detail.Metadata`; scrolling the pane; a key that hides it.
+- **Item detail:** metadata rows below the Markdown, like Raycast's `List.Item.Detail.Metadata`; scrolling the pane; a key that hides it.
 - **Terminal graphics:** the iTerm2 and Sixel image protocols, and the kitty protocol through tmux.
 - **Sections:** headings that group the Items of a List.
 - **Real columns:** several accessories, each aligned as its own column.
 - **Icons.**
-- **Markdown in Detail.**
+- **Remote images** in Markdown, by `http` or `https` URL.
 - **Named or typed arguments**, declared in `@spout.item` and checked by Spout.
 - **Distribution:** a store that lists root commands. Installing one installs every command it reaches through `@spout.action`; uninstalling removes the commands no other installed root command reaches. Versions are per owner source, a commit or tag of the owner's repository.
 - **Short names and aliases**, such as `gh-pr` when only one owner has it.
 - **External tools** such as `gh` or `qalc`, declared and checked before running.
-- **Caching and generated data.**
+- **Caching and generated data**, together with the images Spout reads for Markdown: today it keeps the 32 it showed last in memory, and reads an image again once it has let go of it.
 - **Root List:** showing a command's Items directly on the root List, for example apps.
 - **Live subtitles on the root List:** a root command's subtitle showing current state, such as "currently on" for Toggle Dark Mode. Spout would have to run code to build the root List, which today it builds from headers alone.
 - **Interactive commands:** an `@spout.tty` header that hands the terminal to the command uncaptured, so it can prompt or run `ssh`/`vim`. Such a command still gets its input through arguments.

@@ -16,8 +16,10 @@ const variationSelector16 = '️'
 // Terminal.app draws a two-cell glyph over a one-cell advance. Without mode
 // 2027, clean drops VS16 after a narrow symbol. The symbol is then drawn in
 // text presentation, one cell wide, everywhere.
-func (m *Model) clean(s string) string {
-	if m.graphemes || !strings.ContainsRune(s, variationSelector16) {
+func (m *Model) clean(s string) string { return clean(s, m.graphemes) }
+
+func clean(s string, graphemes bool) string {
+	if graphemes || !strings.ContainsRune(s, variationSelector16) {
 		return s
 	}
 	var b strings.Builder

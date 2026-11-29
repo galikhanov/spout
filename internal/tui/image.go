@@ -3,18 +3,21 @@ package tui
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
+	_ "image/gif"
+	_ "image/jpeg"
 	"image/png"
 	"math"
+	"net/url"
+	"os"
 	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/ansi/kitty"
-
-	"spout/internal/spout"
 )
 
 const (
@@ -23,6 +26,9 @@ const (
 	// more than a whole screen shows, and it keeps a large screenshot cheap
 	// to draw again at another size.
 	maxImageSide = 512
+	// maxPictures is how many images Spout keeps, decoded and in the
+	// terminal, before it lets go of the one used longest ago.
+	maxPictures = 32
 	// maxKittySide bounds the size of the PNG sent to a terminal that draws
 	// images itself: sharp on a high-density screen at the widest Detail,
 	// yet small enough to send through the pty in a moment.
@@ -45,17 +51,52 @@ var kittyQuery = ansi.KittyGraphics([]byte("AAAA"), "i="+strconv.Itoa(kittyQuery
 // cellSizeQuery asks for the size of a cell in pixels.
 const cellSizeQuery = "\x1b[16t"
 
-// prepare reads the image of a Detail outcome into a picture, off the UI
-// goroutine. With kitty set, it also encodes the PNG the terminal is sent.
-func prepare(out spout.Outcome, kitty bool) (spout.Outcome, *picture) {
-	if out.Image == nil {
-		return out, nil
+// loadImage reads the image at src, the destination of a Markdown image: a
+// data: URI, or a local file as a path or a file: URL. A relative path is
+// relative to Spout's working directory, which is the commands' too.
+func loadImage(src string) (image.Image, error) {
+	var data []byte
+	switch u, err := url.Parse(src); {
+	case strings.HasPrefix(src, "data:"):
+		meta, payload, ok := strings.Cut(src[len("data:"):], ",")
+		if !ok {
+			return nil, errors.New("a data: URI needs a comma before its data")
+		}
+		if strings.HasSuffix(meta, ";base64") {
+			if data, err = base64.StdEncoding.DecodeString(strings.Join(strings.Fields(payload), "")); err != nil {
+				return nil, err
+			}
+		} else {
+			unescaped, err := url.PathUnescape(payload)
+			if err != nil {
+				return nil, err
+			}
+			data = []byte(unescaped)
+		}
+	case err == nil && u.Scheme == "file":
+		if data, err = os.ReadFile(u.Path); err != nil {
+			return nil, err
+		}
+	case err == nil && len(u.Scheme) > 1:
+		return nil, fmt.Errorf("%s: only local files and data: URIs are shown", u.Scheme)
+	default:
+		if data, err = os.ReadFile(src); err != nil {
+			return nil, err
+		}
 	}
-	src := out.Image
-	p := &picture{img: scale(src, fitSize(src.Bounds(), maxImageSide, maxImageSide, false))}
-	out.Image = nil
+	img, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, errors.New("not a PNG, JPEG or GIF image")
+	}
+	return img, nil
+}
+
+// prepare turns src into a picture, off the UI goroutine. With kitty set,
+// it also encodes the PNG the terminal is sent.
+func prepare(src image.Image, kitty bool) *picture {
+	p := &picture{img: scale(src, fitSize(src.Bounds(), maxImageSide, maxImageSide)), natural: src.Bounds().Size()}
 	if kitty {
-		size := fitSize(src.Bounds(), maxKittySide, maxKittySide, false)
+		size := fitSize(src.Bounds(), maxKittySide, maxKittySide)
 		img := src
 		if size != src.Bounds().Size() {
 			img = scale(src, size)
@@ -63,20 +104,20 @@ func prepare(out spout.Outcome, kitty bool) (spout.Outcome, *picture) {
 		var buf bytes.Buffer
 		enc := png.Encoder{CompressionLevel: png.BestSpeed}
 		if enc.Encode(&buf, img) == nil {
-			p.png, p.size = buf.Bytes(), size
+			p.png = buf.Bytes()
 		}
 	}
-	return out, p
+	return p
 }
 
-// fitSize is the largest size with img's proportions that fits in w×h
-// pixels. Unless grow is set, an image that fits already keeps its size.
-func fitSize(img image.Rectangle, w, h int, grow bool) image.Point {
+// fitSize is the size of img shrunk, keeping its proportions, to fit in
+// w×h pixels. An image that fits already keeps its size.
+func fitSize(img image.Rectangle, w, h int) image.Point {
 	iw, ih := img.Dx(), img.Dy()
 	if iw == 0 || ih == 0 || w <= 0 || h <= 0 {
 		return image.Point{}
 	}
-	if !grow && iw <= w && ih <= h {
+	if iw <= w && ih <= h {
 		return image.Pt(iw, ih)
 	}
 	if iw*h > ih*w {
@@ -138,32 +179,36 @@ func scale(img image.Image, size image.Point) *image.NRGBA {
 	return dst
 }
 
-// picture is an image a view shows. A terminal with the kitty graphics
-// protocol is sent png once and draws it in place of placeholder cells;
-// anywhere else it is drawn with half blocks from img, remembered for the
-// last size it was drawn at.
+// picture is an image a document shows, or err when it cannot be read. A
+// terminal with the kitty graphics protocol is sent png once and draws it in
+// place of placeholder cells; anywhere else it is drawn with half blocks from
+// img, remembered for the last size it was drawn at.
 type picture struct {
-	img         image.Image
-	cols, rows  int
+	err error
+	img image.Image
+	// natural is the size of the image as read, in pixels.
+	natural image.Point
+
+	size        image.Point
 	dark, color bool
 	lines       []string
 
-	png  []byte
-	size image.Point
+	png []byte
 	// id is the image ID the terminal holds png under, or 0 while it holds
 	// none, and placed is the size in cells of its placement.
 	id     int
 	placed image.Point
 }
 
-// cellsFor is the size in cells of the largest box with p's proportions
-// that fits in cols×rows cells of cell pixels each.
+// cellsFor is the size in cells p is drawn at in cols×rows cells of cell
+// pixels each: its own size, one image pixel to a screen pixel, or the
+// largest box with its proportions that fits when that is too large.
 func (p *picture) cellsFor(cols, rows int, cell image.Point) image.Point {
-	if p.size.X == 0 || p.size.Y == 0 || cols <= 0 || rows <= 0 {
+	if p.natural.X == 0 || p.natural.Y == 0 || cols <= 0 || rows <= 0 || cell.X <= 0 || cell.Y <= 0 {
 		return image.Point{}
 	}
-	w, h := float64(p.size.X), float64(p.size.Y)
-	s := math.Min(float64(cols*cell.X)/w, float64(rows*cell.Y)/h)
+	w, h := float64(p.natural.X), float64(p.natural.Y)
+	s := math.Min(1, math.Min(float64(cols*cell.X)/w, float64(rows*cell.Y)/h))
 	c := int(math.Round(w * s / float64(cell.X)))
 	r := int(math.Round(h * s / float64(cell.Y)))
 	return image.Pt(min(max(c, 1), cols), min(max(r, 1), rows))
@@ -222,27 +267,25 @@ func kittyDelete(id int) string {
 	return ansi.KittyGraphics(nil, "a=d", "d=I", "q=2", "i="+strconv.Itoa(id))
 }
 
-// draw returns the image as lines of at most cols cells, at most rows lines,
-// as large as fits. Each cell is a ▀ whose foreground is the upper pixel and
-// whose background is the lower one, so a cell, about twice as tall as it is
-// wide, shows two square pixels. Transparent pixels are blended with black
-// or white to match the terminal. Without colour, a line describing the
-// image stands in for it.
-func (p *picture) draw(cols, rows int, dark, color bool) []string {
-	if p.lines != nil && p.cols == cols && p.rows == rows && p.dark == dark && p.color == color {
+// draw returns the image as lines of cells, size cells large. Each cell is a
+// ▀ whose foreground is the upper pixel and whose background is the lower
+// one, so a cell, about twice as tall as it is wide, shows two pixels.
+// Transparent pixels are blended with black or white to match the terminal.
+// Without colour, a line describing the image stands in for it.
+func (p *picture) draw(cells image.Point, dark, color bool) []string {
+	if p.lines != nil && p.size == cells && p.dark == dark && p.color == color {
 		return p.lines
 	}
-	p.cols, p.rows, p.dark, p.color = cols, rows, dark, color
-	b := p.img.Bounds()
+	p.size, p.dark, p.color = cells, dark, color
 	if !color {
-		p.lines = []string{fmt.Sprintf("Image, %d × %d", b.Dx(), b.Dy())}
+		p.lines = []string{fmt.Sprintf("Image, %d × %d", p.natural.X, p.natural.Y)}
 		return p.lines
 	}
-	size := fitSize(b, cols, rows*2, true)
-	if size.X == 0 {
+	if cells.X <= 0 || cells.Y <= 0 {
 		p.lines = []string{}
 		return p.lines
 	}
+	size := image.Pt(cells.X, cells.Y*2)
 	img := scale(p.img, size)
 	var bg uint32
 	if !dark {

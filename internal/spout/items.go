@@ -3,6 +3,7 @@ package spout
 import (
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
 )
@@ -15,11 +16,11 @@ type Item struct {
 	Subtitle    string
 	Keywords    string
 	Accessories string
-	Args        []string
-	Actions     []Action
-	// Detail, when set, is the command whose output describes the Item in
-	// the pane next to its List. Its Title is empty.
-	Detail *Action
+	// Detail is Markdown that describes the Item in the pane next to its
+	// List. Unlike the other fields it keeps its line breaks.
+	Detail  string
+	Args    []string
+	Actions []Action
 }
 
 // Action is one thing an Item can do: run Command with Args. Confirm asks
@@ -47,6 +48,8 @@ func (it Item) field(name string) string {
 		return it.Keywords
 	case FieldAccessories:
 		return it.Accessories
+	case FieldDetail:
+		return it.Detail
 	}
 	return ""
 }
@@ -57,9 +60,15 @@ const (
 	FieldSubtitle    = "subtitle"
 	FieldKeywords    = "keywords"
 	FieldAccessories = "accessories"
+	FieldDetail      = "detail"
 )
 
-var knownFields = []string{FieldTitle, FieldSubtitle, FieldKeywords, FieldAccessories}
+var knownFields = []string{FieldTitle, FieldSubtitle, FieldKeywords, FieldAccessories, FieldDetail}
+
+// maxDetailBytes bounds an Item's detail. The pane does not scroll, so a
+// longer text belongs in a Detail an action opens; the limit keeps a List of
+// thousands of Items cheap to hold.
+const maxDetailBytes = 8 << 10
 
 // ItemSpec is one kind of Item a producer prints: its @spout.item declaration
 // and the @spout.action declarations of that kind.
@@ -67,9 +76,6 @@ type ItemSpec struct {
 	Kind    string
 	Fields  []string
 	Actions []ActionSpec
-	// Detail is the kind's @spout.detail declaration, if it has one. Its
-	// Title is empty.
-	Detail *ActionSpec
 }
 
 // String formats the declaration the way it is written in a header.
@@ -82,9 +88,6 @@ func (s ItemSpec) minArgs() int {
 	n := 0
 	for _, a := range s.Actions {
 		n = max(n, a.maxArg())
-	}
-	if s.Detail != nil {
-		n = max(n, s.Detail.maxArg())
 	}
 	return n
 }
@@ -128,6 +131,21 @@ func plainField(s string) string {
 	return strings.TrimSpace(fieldSanitizer.Replace(ansi.Strip(s)))
 }
 
+// detailField turns a decoded detail column into Markdown: without ANSI
+// escape sequences or carriage returns, and cut to maxDetailBytes with an
+// ellipsis.
+func detailField(s string) string {
+	s = strings.TrimSpace(strings.ReplaceAll(ansi.Strip(s), "\r", ""))
+	if len(s) <= maxDetailBytes {
+		return s
+	}
+	cut := maxDetailBytes - len("…")
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "…"
+}
+
 // parseLine reads one output line against the producer's kinds. It returns
 // the kind it names when that kind is not declared, and ok=false when the
 // line is not an Item.
@@ -147,6 +165,10 @@ func parseLine(line string, specs []ItemSpec) (it Item, undeclared string, ok bo
 	}
 	it.Kind = kind
 	for j, f := range spec.Fields {
+		if f == FieldDetail {
+			it.Detail = detailField(Decode(cols[1+j]))
+			continue
+		}
 		v := plainField(Decode(cols[1+j]))
 		switch f {
 		case FieldTitle:
@@ -170,10 +192,6 @@ func parseLine(line string, specs []ItemSpec) (it Item, undeclared string, ok bo
 	}
 	for _, a := range spec.Actions {
 		it.Actions = append(it.Actions, a.fill(it))
-	}
-	if spec.Detail != nil {
-		d := spec.Detail.fill(it)
-		it.Detail = &d
 	}
 	return it, "", true
 }

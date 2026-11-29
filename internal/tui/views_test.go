@@ -68,16 +68,13 @@ func gallery(release chan struct{}) map[string]fakeCommand {
 			open := act("Open", "o/open")
 			return list(
 				withDetail(spout.Item{Kind: "file", Title: "notes.txt", Subtitle: "~/Documents", Accessories: "2 KB", Actions: []spout.Action{open}},
-					"o/about", "notes.txt"),
+					"## notes.txt\n\nShopping list for the **weekend**, with a line long enough to wrap in the pane.\n\n- bread\n- `milk`"),
 				withDetail(spout.Item{Kind: "file", Title: "sunset.png", Subtitle: "~/Pictures", Accessories: "1.2 MB", Actions: []spout.Action{act("Open", "o/picture")}},
-					"o/picture"),
+					pictureMD(160, 64)),
 			)
 		}},
-		"o/about": {run: func(args []string) spout.Outcome {
-			return spout.Outcome{Kind: spout.ShowDetail, Text: args[0] + "\n\nShopping list for the weekend, with a line long enough to wrap in the pane."}
-		}},
 		"o/picture": {run: func([]string) spout.Outcome {
-			return spout.Outcome{Kind: spout.ShowDetail, Image: gradient(16, 8)}
+			return spout.Outcome{Kind: spout.ShowDetail, Text: "Sunset over the bay.\n\n" + pictureMD(160, 64)}
 		}},
 	}
 }

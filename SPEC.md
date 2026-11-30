@@ -45,7 +45,7 @@ for c in red green blue; do
 done
 ```
 
-A List whose Items have several actions, from `examples/commands/example/`:
+A List whose Items have several actions:
 
 ```
 example/process-list  ──Quit sleep──▶  example/process-kill
@@ -151,9 +151,10 @@ screenshot<TAB>Screenshot 2026-11-27 at 14.59.25<TAB>~/screenshots<TAB>221 KB<TA
 
 ```
 ~/.config/spout/commands/
-  jane/                     ← an owner, usually a GitHub username
+  jane/                     ← an owner: a GitHub account
     gh-repo/
       main.sh               → jane/gh-repo
+      README.md             ← its description in the Store, if it has one
       data/…                ← anything else in the folder belongs to the command
     gh-pr/
       main.py               → jane/gh-pr
@@ -161,6 +162,8 @@ screenshot<TAB>Screenshot 2026-11-27 at 14.59.25<TAB>~/screenshots<TAB>221 KB<TA
 ```
 
 - Every command is named `owner/command`. Both parts use `a-z`, `0-9` and `-` only.
+- The owner is a GitHub account, in lowercase: `jane/gh-repo` is the folder `gh-repo/` of the repository `github.com/jane/spout-commands` (see *Sharing commands*). Your own commands go under your GitHub username, and there is no owner for commands that are only local.
+- Spout reads commands from two folders: your own in `~/.config/spout/commands/`, laid out as above, and those installed from the Store in `~/.local/share/spout/commands/`, laid out the same way. When both have an owner folder of the same name, yours is used and the installed one is ignored, so an author can work on a clone of their repository.
 - A command is a folder, `<owner>/<command>/`. Spout runs the executable file in it named `main`, with any extension or none, so it needs a shebang and the executable bit. A folder with no `main` file, or with more than one, is skipped with a warning.
 - Everything else in a command folder belongs to that command, such as data files and helper scripts. A command runs in its folder, so it reads them by relative paths such as `data/emoji.tsv`. Commands do not share files.
 - Files directly in an owner folder, and hidden files and folders anywhere, are ignored.
@@ -174,6 +177,7 @@ Headers are read from the top of the `main` file, the header block. It ends at t
 | Header | Meaning |
 |---|---|
 | `@spout.root [--confirm] [<title>]` | Lists the command on the root List, as an Item titled `<title>`, and runs it from there with no arguments. The title defaults to the command name. Its one action is **Open** when the command opens a view and **Run** when it is final. The value is split into words like an `@spout.action` value, so a title with spaces is quoted; the title is plain text, with no placeholders. `--confirm` works as it does there, and the Alert asks with the title, so a confirmed command's title reads as a question, such as "Empty Trash". |
+| `@spout.keywords <word>…` | Words that find the command on the root List and in the Store, as the `keywords` field finds an Item: matched together with the title, never shown. The value is split into words like an `@spout.action` value. Only valid together with `@spout.root`. |
 | `@spout.item <kind> <column>…` | Declares one kind of Item this command prints: its name and the names of its columns, in order. Kind and column names use `a-z`, `0-9` and `-`, and `title` is required. Repeat the header for each kind. Required when the command's output is `list`, and not allowed otherwise. |
 | `@spout.action <kind> …` | Declares one action of a kind (see *Actions*). Repeat it for each action, in order. A kind with no actions shows its Items, and Enter does nothing on them. |
 | `@spout.output list\|detail\|toast\|hud` | Where Spout shows what the command prints, and so where it goes next. Defaults to `list` (see *Running a command*). |
@@ -182,6 +186,7 @@ At startup Spout warns about the following on the root List or, when there are n
 
 - unknown headers, and unknown or repeated `@spout.output` values; an unknown value is treated as `list`,
 - `@spout.root` declarations that are malformed, repeated or use an unknown flag; a malformed one leaves the command off the root List,
+- `@spout.keywords` declarations that are repeated, or in a command without `@spout.root`,
 - `@spout.item` declarations that are malformed, repeat a kind or a column, or leave out `title`,
 - argument columns that no action of their kind uses, which usually means a misspelt field name,
 - `@spout.action` declarations that are malformed, name an undeclared kind, use an unknown flag, or use a column their kind does not declare,
@@ -219,7 +224,7 @@ In the CLI, `hud` is an exit because the macOS app will run the CLI in a termina
 
 ## Navigation
 
-- Spout keeps a navigation stack. The first view is the root List: an Item for every `@spout.root` command, with the title its `@spout.root` declares and one action, Open or Run. A root command that is final runs straight from it, as Raycast runs commands from root search: `example/lock-screen` locks the screen on Enter.
+- Spout keeps a navigation stack. The first view is the root List: an Item for every `@spout.root` command, with the title its `@spout.root` declares, the keywords its `@spout.keywords` declares, and one action, Open or Run. A root command that is final runs straight from it, as Raycast runs commands from root search: `example/lock-screen` locks the screen on Enter.
 - Running an action whose command prints Items, or shows a Detail, pushes the result. The Item's title is added to the breadcrumb.
 - **Esc** pops back to the previous view and shows it exactly as it was: the same search text, cursor and scroll position. Spout does not re-run the previous command, because nothing has happened since it ran.
 - After a `toast` command, Spout does re-run the List the action was run from, because the action has probably changed it. The search text stays. The cursor stays on the same Item, found by its kind and argument columns; if that Item is gone, the cursor stays at the same position.
@@ -302,7 +307,9 @@ A message shown in place of the breadcrumb for about 3 seconds. It is how a `toa
 
 ## Built-ins
 
-Built-ins are ordinary commands of the `spout` owner, written in shell like any other. They ship inside the `spout` binary, which runs each one with `/bin/sh` and loads them with the installed commands. A built-in has no folder of its own, so it runs in Spout's working directory.
+Built-ins are the commands of the `spout` owner. They are part of Spout itself, written in Go and compiled into the `spout` binary, so they are not a model for writing commands: a command is a folder with a `main` file. Everywhere else a built-in behaves like a command. It declares a header block, which Spout checks at startup with the others, takes arguments and has an outcome, so actions name it as they name any command. A built-in has no folder of its own, so it runs in Spout's working directory.
+
+Actions use these:
 
 | Command | Does | Header |
 |---|---|---|
@@ -312,15 +319,90 @@ Built-ins are ordinary commands of the `spout` owner, written in shell like any 
 | `spout/reveal <path>` | Shows a file or folder selected in the file manager: `open -R` on macOS, the `org.freedesktop.FileManager1` D-Bus interface on Linux, falling back to opening the folder that holds it. | `@spout.output hud` |
 | `spout/detail <text>…` | Shows its arguments, one per line, in a Detail. They are Markdown, like any Detail. | `@spout.output detail` |
 
+The Store's own commands, such as `spout/store`, are built-ins too (see *The Store*). Their arguments belong to the Store, so other commands' actions do not use them.
+
 The root List is not a command. Spout builds it from the root commands it found.
+
+## Sharing commands
+
+Commands are shared from their authors' GitHub accounts, and their code stays there. Spout's own repository holds an index of them, never their code.
+
+### Publishing
+
+An owner publishes their commands in one public repository, `github.com/<owner>/spout-commands`, laid out as an owner folder: a folder for each command at its root. Files at its root, such as its own `README.md`, are ignored like any file directly in an owner folder. Pushing to the default branch publishes the commands.
+
+An author works in a clone of the repository at `~/.config/spout/commands/<owner>/`, so Spout runs the commands they are about to push. Commands they keep to themselves stay in the clone untracked, for example listed in `.git/info/exclude`.
+
+A `README.md` in a command's folder describes the command in the Store. It is optional, and belongs to the command like anything else in its folder.
+
+### Installing
+
+Installing a root command installs every command it reaches through `@spout.action`, other owners' commands included. Root commands it brings along are on the root List like the one picked. Uninstalling a root command removes it and the commands no other installed root command reaches.
+
+- Spout downloads an owner's repository as the archive GitHub serves, `codeload.github.com/<owner>/spout-commands/tar.gz/<ref>`, where `<ref>` is a commit or `HEAD`, and keeps only the folders it installs. An archive of `HEAD` names its commit in its header. Spout needs neither `git` nor a token, and refuses an archive larger than 50 MB.
+- An owner's installed commands all come from one commit. Installing from an owner for the first time takes the head of its repository's default branch. Installing more of its commands keeps the commit it is locked at; only an update moves it.
+- Spout reads an owner's head from the owner's own repository, never from the index, because GitHub also serves a commit pushed to a fork under the original repository's name.
+- Installed commands go in `~/.local/share/spout/commands/`. A command whose owner folder you have in `~/.config/spout/commands/` is not installed, because the installed copy would be ignored; Spout says why instead.
+- Only public repositories on GitHub can be installed.
+
+### The lockfile
+
+`~/.config/spout/installed` records what is installed, so it can be kept with your dotfiles. Its lines are tab-separated:
+
+```
+owner<TAB>jane<TAB>9ab03d7…<TAB>123456789
+root<TAB>jane/gh-repo
+```
+
+- An `owner` line locks an owner at a commit and records the numeric ID of its repository. Spout refuses to install or update from a repository whose ID has changed, as it would after the account was deleted and its name taken by someone else.
+- A `root` line is a root command you installed.
+- An owner with an `owner` line is approved: installing more of its commands, or updating it, asks nothing. When its last command is uninstalled, its line is removed, and installing from it again asks again (see *Review*).
+- The file can be edited by hand. A `root` line added by hand is a missing command, which the Store installs with the others.
+
+At startup Spout compares the lockfile with the installed commands, without using the network. When the lockfile lists commands that are not installed, as on a new machine, Spout warns on the root List, and the Store offers to install them.
+
+### The Store
+
+The Store is the built-in root command `spout/store`, titled "Store", with the keywords `install update uninstall commands`. It is a List, and it fetches the index each time it opens (see *The index*). Its Items, in order:
+
+| Item | Listed when | Actions |
+|---|---|---|
+| Install N missing commands | The lockfile lists commands that are not installed. | Install |
+| Update N owners | The index has a newer head for an installed owner. | Review updates |
+| An installed root command | It is in the lockfile, so these are listed even offline. | Update, Uninstall, Open on GitHub, Copy name |
+| Any other root command | It is in the index. | Install, Open on GitHub, Copy name |
+
+- A command's Item has its `@spout.root` title. Its subtitle is `owner/command`, which is also matched, with its `@spout.keywords`. Its accessories are `installed` or `update available` once it is installed, and its repository's stars otherwise. Its detail is its `README.md`, whose images show as their alt text, because Spout has none of the files they point to.
+- When the index cannot be fetched, one Item, with no actions, says so in place of the commands it lists.
+- Install and Uninstall are `toast` actions, except that Install first opens a review List when it brings in code from an owner you have not approved (see *Review*). Update and Review updates open a review List.
+- After an install, update or uninstall, Spout loads the commands again, so the root List has the change at once, and the List the action ran from runs again under the Toast, such as "Installed Gh Repo, now on the root List".
+- Uninstall does not ask first, because installing again undoes it.
+
+### Review
+
+Spout shows a review List before it installs code from an owner you have not approved, and before every update. Its first Item says what will happen, such as "Install 4 commands" or "Update 2 owners", and Enter on it does it; Esc cancels. One Item follows for each command or owner involved:
+
+- An owner you have not approved is marked as a new author. Installing or updating approves it.
+- An updated owner shows its old and new commits as an accessory, such as `4f1c2e1 → 9ab03d7`, and its action opens the comparison on GitHub.
+
+An update applies the commits its review List showed, and stops if an owner's head has moved since, so that you review again. A root command that is gone from its owner's head is uninstalled, and the Toast says so. Once done, the review List shows an Item saying that nothing is left to do. Nothing is updated until you ask, and Spout never checks for updates at startup.
+
+### The index
+
+The Store lists what the index lists. A workflow in Spout's repository builds the index every day, and can be run by hand:
+
+- It finds the repositories on GitHub named exactly `spout-commands`, except those on a denylist kept in Spout's repository. A command is listed by being pushed: there is nothing to submit.
+- It reads their headers with Spout's own code, built from the same commit.
+- It lists each root command that loads without a startup warning, together with every command it reaches. The commands it leaves out, and why, are in a report published next to the index, so authors can see what to fix.
+- It publishes `index.json`, which states the version of its format, and the report on the GitHub Pages site of Spout's repository. The index holds what the Store shows and the head of each repository: titles, keywords, READMEs and stars, never code.
 
 ## Implementation
 
 - Written in Go, built as a single binary called `spout`, and released under the MIT license.
 - The UI uses Bubble Tea and Lip Gloss, and Glamour for Markdown; matching uses `github.com/sahilm/fuzzy`.
-- Reads commands from `~/.config/spout/commands/`, or from `$XDG_CONFIG_HOME/spout/commands/` when that variable is set.
-- The built-ins' sources live in `internal/spout/builtins/`, one `main.sh` for each, and are compiled into the binary.
-- The examples in this repository live in `examples/commands/example/`, so linking `~/.config/spout/commands` to `examples/commands` installs them.
+- Reads your commands from `$XDG_CONFIG_HOME/spout/commands/` and installed ones from `$XDG_DATA_HOME/spout/commands/`, which default to `~/.config/spout/commands/` and `~/.local/share/spout/commands/`. The lockfile is `$XDG_CONFIG_HOME/spout/installed`.
+- Built-ins are Go code compiled into the binary, without cgo. Where the platform needs them, they run its tools, such as `pbcopy`, `osascript`, `wl-copy`, `xdg-open` and `dbus-send`.
+- The Store's index is built by a scheduled workflow in this repository and published on its GitHub Pages site. Its URL is compiled into the binary.
 
 ## Parked
 
@@ -339,9 +421,10 @@ These are deliberately out of v1. Each can be added later without breaking exist
 - **Icons.**
 - **Remote images** in Markdown, by `http` or `https` URL.
 - **Typed arguments**, declared in `@spout.item` and checked by Spout.
-- **Distribution:** a store that lists root commands. Installing one installs every command it reaches through `@spout.action`; uninstalling removes the commands no other installed root command reaches. Versions are per owner source, a commit or tag of the owner's repository.
+- **Distribution:** git hosts other than GitHub, which need a way to map an owner to a URL; private repositories, which need a token; and a `spout://install/…` URL, so a web page can install a command with one click in the macOS app.
+- **Root List settings:** turning root commands on and off with checkboxes, kept in a settings file apart from the lockfile.
 - **Short names and aliases**, such as `gh-pr` when only one owner has it.
-- **External tools** such as `gh` or `qalc`, declared and checked before running.
+- **External tools** such as `gh` or `qalc`, and the platforms a command runs on, declared and checked before running. The Store would then hide the commands that cannot run.
 - **Caching and generated data**, together with the images Spout reads for Markdown: today it keeps the 32 it showed last in memory, and reads an image again once it has let go of it.
 - **Root List:** showing a command's Items directly on the root List, for example apps.
 - **Live subtitles on the root List:** a root command's subtitle showing current state, such as "currently on" for Toggle Dark Mode. Spout would have to run code to build the root List, which today it builds from headers alone.

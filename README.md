@@ -13,18 +13,14 @@ go build -o bin/spout .
 ```
 
 ```bash
-mkdir -p ~/.config/spout && ln -s "$PWD/examples/commands" ~/.config/spout/commands
-```
-
-```bash
 bin/spout
 ```
 
-The second step installs the examples in [examples/commands/example/](examples/commands/example/). Use `$XDG_CONFIG_HOME/spout/commands` instead if you set that variable.
+The root List starts with the Store, where you install commands others have shared. The rest of this README is about writing your own.
 
 ## Your first command
 
-A command is a folder `<owner>/<command>/` with one executable file named `main` in it, with any extension. The owner is usually your GitHub username:
+A command is a folder `<owner>/<command>/` with one executable file named `main` in it, with any extension. The owner is your GitHub username, the account you share your commands from (see *Sharing your commands*):
 
 ```
 ~/.config/spout/commands/
@@ -32,6 +28,8 @@ A command is a folder `<owner>/<command>/` with one executable file named `main`
     hello/
       main.sh      → jane/hello
 ```
+
+Use `$XDG_CONFIG_HOME/spout/commands` instead if you set that variable.
 
 `jane/hello/main.sh`:
 
@@ -48,11 +46,13 @@ chmod +x ~/.config/spout/commands/jane/hello/main.sh
 
 `@spout.root` lists it on the root List as "Say Hello". `@spout.output hud` makes it a final command: it finishes the chain instead of printing Items, and its stdout is the result message, shown in a HUD. On the root List, Enter reads **Run** for a final command and **Open** for one that opens a view. In the terminal, Spout exits and prints `Hello from Spout!`.
 
+To make it come up for other words too, add `# @spout.keywords greeting hi`. Keywords are matched along with the title, on the root List and in the Store, and never shown.
+
 Headers live in the comment block at the top of the file, whatever the comment syntax, so a command can be written in any language.
 
 ## A command that prints a List
 
-Most commands print Items, one per line, as tab-separated columns: the kind, then one column for each name the kind declares. From [examples/commands/example/apps/main.sh](examples/commands/example/apps/main.sh):
+Most commands print Items, one per line, as tab-separated columns: the kind, then one column for each name the kind declares. This one lists your applications:
 
 ```sh
 #!/bin/sh
@@ -74,7 +74,7 @@ Besides `title`, the fields are `subtitle`, shown dim after the title; `keywords
 
 ## Chaining commands
 
-An action can run any command, not just a built-in. If that command prints Items, Spout pushes its List, and Esc goes back. From [examples/commands/example/demo/main.sh](examples/commands/example/demo/main.sh) and [demo-colors/main.sh](examples/commands/example/demo-colors/main.sh):
+An action can run any command, not just a built-in. If that command prints Items, Spout pushes its List, and Esc goes back. Here are `example/demo` and `example/demo-colors`:
 
 ```sh
 #!/bin/sh
@@ -102,20 +102,20 @@ done
 
 - `list`, the default: the Items of a List, as above.
 - `detail`: Markdown, shown in a Detail.
-- `toast`: a message. Spout runs the List the action came from again and shows the message in a Toast, so it suits actions that change that List. [example/process-kill](examples/commands/example/process-kill/main.sh) kills a process, and the process list comes back without it.
+- `toast`: a message. Spout runs the List the action came from again and shows the message in a Toast, so it suits actions that change that List. A command that kills a process is one: the process list comes back without it.
 - `hud`: a message. Spout closes and shows it.
 
 A command that exits with a non-zero status shows its stderr instead.
 
 ## Asking first
 
-`--confirm` shows an Alert before an action runs. Use it when the action cannot be undone, such as Force quit in [example/process-list](examples/commands/example/process-list/main.sh):
+`--confirm` shows an Alert before an action runs. Use it when the action cannot be undone, such as Force quit in a process list:
 
 ```sh
 # @spout.action process --confirm "Force quit {title}" example/process-kill {pid} KILL {title}
 ```
 
-`@spout.root` takes the same flag, and its Alert asks with the command's title, as in [example/empty-trash](examples/commands/example/empty-trash/main.sh):
+`@spout.root` takes the same flag, and its Alert asks with the command's title, as in an Empty Trash command:
 
 ```sh
 # @spout.root --confirm "Empty Trash"
@@ -123,7 +123,7 @@ A command that exits with a non-zero status shows its stderr instead.
 
 ## Showing details
 
-A kind with the `detail` field shows the Markdown of the Item under the cursor in a pane to the right of the List. [example/screenshots](examples/commands/example/screenshots/main.sh) previews each screenshot with an image:
+A kind with the `detail` field shows the Markdown of the Item under the cursor in a pane to the right of the List. A screenshot search previews each screenshot with an image:
 
 ```sh
 # @spout.item screenshot title subtitle accessories detail path
@@ -136,7 +136,7 @@ Markdown is GitHub's, and images are drawn where they appear: at full resolution
 
 ## Built-ins
 
-The `spout` owner is reserved for built-ins, which ship inside the binary:
+The `spout` owner is reserved for built-ins, which are part of Spout itself. Your actions can use these:
 
 - `spout/open <target>` opens a file, app or URL.
 - `spout/copy <text>` copies text to the clipboard.
@@ -146,12 +146,27 @@ The `spout` owner is reserved for built-ins, which ship inside the binary:
 
 ## Good to know
 
-- A command runs in its own folder, so it reads its own files by relative paths, as [example/emoji](examples/commands/example/emoji/main.sh) reads `data/emoji.tsv`. Paths it passes to other commands, including image paths in Markdown it passes to `spout/detail`, should be absolute.
+- A command runs in its own folder, so it reads its own files by relative paths, such as `data/emoji.tsv`. Paths it passes to other commands, including image paths in Markdown it passes to `spout/detail`, should be absolute.
 - A command gets its input only from its arguments, and stdin is empty.
 - Escape tabs, newlines and backslashes inside a column as `\t`, `\n` and `\\`.
 - A line that does not match its kind turns the whole output into an error Detail, which shows each such line and why.
 - Spout checks the headers at startup and shows what is wrong on the root List, such as a misspelt field or an action that runs a command which is not installed.
 
+## Sharing your commands
+
+You share commands from your own GitHub account, in a public repository named `spout-commands` with a folder for each command at its root: the layout of your owner folder. Work in a clone of it where Spout finds your commands:
+
+```bash
+git clone https://github.com/<you>/spout-commands ~/.config/spout/commands/<you>
+```
+
+Pushing to the default branch publishes your commands, and within a day the Store lists each of your root commands. There is nothing to submit. Installing one also installs every command its actions reach, other owners' included, and Spout asks before it installs code from an author someone has not installed from before.
+
+- A `README.md` in a command's folder is its description in the Store.
+- `@spout.keywords` help people find it in the Store, as on the root List.
+- A root command is listed only if it and every command it reaches load without a warning. The Store's report says why a command is missing.
+- Commands you keep to yourself can stay in the clone untracked: list their folders in `.git/info/exclude`.
+
 ## Reference
 
-SPEC.md covers each part in full: [Items](SPEC.md#items), [Actions](SPEC.md#actions), [Item detail](SPEC.md#item-detail), [Headers](SPEC.md#headers), [Running a command](SPEC.md#running-a-command), [Detail and Markdown](SPEC.md#detail) and [Built-ins](SPEC.md#built-ins).
+SPEC.md covers each part in full: [Items](SPEC.md#items), [Actions](SPEC.md#actions), [Item detail](SPEC.md#item-detail), [Headers](SPEC.md#headers), [Running a command](SPEC.md#running-a-command), [Detail and Markdown](SPEC.md#detail), [Built-ins](SPEC.md#built-ins) and [Sharing commands](SPEC.md#sharing-commands).

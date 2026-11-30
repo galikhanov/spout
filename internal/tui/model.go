@@ -164,6 +164,11 @@ type Executor func(ctx context.Context, name string, args []string) spout.Outcom
 
 // Model is the Bubble Tea model for a whole Spout session.
 type Model struct {
+	// reg holds the commands, and is loaded again when a command changes
+	// the installed ones. dir is only used to explain where root commands
+	// go when there are none.
+	reg           *spout.Registry
+	dir           string
 	execute       Executor
 	stack         []*step
 	width         int
@@ -209,9 +214,8 @@ type Model struct {
 // only used to explain where root commands go when there are none.
 func New(reg *spout.Registry, dir string) *Model {
 	m := &Model{
-		execute: func(ctx context.Context, name string, args []string) spout.Outcome {
-			return spout.Execute(ctx, reg, name, args)
-		},
+		reg:           reg,
+		dir:           dir,
 		width:         80,
 		height:        24,
 		startWarnings: reg.Warnings,
@@ -224,8 +228,28 @@ func New(reg *spout.Registry, dir string) *Model {
 		},
 		exitCode: ExitBack,
 	}
+	// A run reads the registry when it starts, which is after any reload.
+	m.execute = func(ctx context.Context, name string, args []string) spout.Outcome {
+		return spout.Execute(ctx, m.reg, name, args)
+	}
 	m.stack = []*step{rootStep(reg, dir)}
 	return m
+}
+
+// reload loads the commands again after a command changed the installed
+// ones, and rebuilds the root List from them, keeping its search and the
+// Item under its cursor.
+func (m *Model) reload() {
+	reg, err := spout.Discover(m.reg.Paths)
+	if err != nil {
+		return
+	}
+	m.reg, m.startWarnings = reg, reg.Warnings
+	old, s := m.stack[0], rootStep(reg, m.dir)
+	if old.list != nil && s.list != nil {
+		keepPosition(s.list, old.list)
+	}
+	m.stack[0] = s
 }
 
 // ExitCode is the status Spout exits with once the program has ended.
@@ -669,6 +693,13 @@ func (m *Model) finish(r *running, out spout.Outcome) tea.Cmd {
 	if out.Kind == spout.Canceled {
 		return nil
 	}
+	if out.Reload {
+		m.reload()
+	}
+	var clip tea.Cmd
+	if out.Clipboard != "" {
+		clip = tea.SetClipboard(out.Clipboard)
+	}
 	if r.kind == rerunRun {
 		m.replaceTop(out)
 		return m.showToast(r.message)
@@ -677,17 +708,18 @@ func (m *Model) finish(r *running, out spout.Outcome) tea.Cmd {
 	case spout.ShowHUD:
 		m.message = out.Text
 		m.exitCode = 0
-		return tea.Quit
+		// The terminal sets the clipboard before Spout lets go of it.
+		return tea.Sequence(clip, tea.Quit)
 	case spout.ShowToast:
 		// The action ran from the top List, which stays and runs again.
 		t := m.top()
 		if t.command == "" {
-			return m.showToast(out.Text)
+			return tea.Batch(clip, m.showToast(out.Text))
 		}
-		return m.start(&running{kind: rerunRun, name: t.command, message: out.Text}, t.command, t.args)
+		return tea.Batch(clip, m.start(&running{kind: rerunRun, name: t.command, message: out.Text}, t.command, t.args))
 	}
 	m.stack = append(m.stack, m.newStep(r.picked.Title, r.name, r.args, out))
-	return nil
+	return clip
 }
 
 // replaceTop swaps the top view for the re-run result of its command, keeping
@@ -696,21 +728,27 @@ func (m *Model) replaceTop(out spout.Outcome) {
 	old := m.top()
 	s := m.newStep(old.title, old.command, old.args, out)
 	if s.list != nil && old.list != nil {
-		l, o := s.list, old.list
-		l.search = o.search
-		l.matches = filter(l.items, l.search.Value())
-		l.cursor, l.offset = min(o.cursor, max(0, len(l.matches)-1)), o.offset
-		if o.picked != nil {
-			for i, mt := range l.matches {
-				if l.items[mt.index].SameAs(*o.picked) {
-					l.cursor = i
-					break
-				}
-			}
-		}
+		keepPosition(s.list, old.list)
 	}
 	m.stack[len(m.stack)-1] = s
 	m.ensureVisible()
+}
+
+// keepPosition gives List l, a new run of the command that printed List o,
+// o's search text and cursor. The cursor stays on the Item last picked from
+// o when l still has it, and at the same position otherwise.
+func keepPosition(l, o *listState) {
+	l.search = o.search
+	l.matches = filter(l.items, l.search.Value())
+	l.cursor, l.offset = min(o.cursor, max(0, len(l.matches)-1)), o.offset
+	if o.picked != nil {
+		for i, mt := range l.matches {
+			if l.items[mt.index].SameAs(*o.picked) {
+				l.cursor = i
+				break
+			}
+		}
+	}
 }
 
 func (m *Model) showToast(text string) tea.Cmd {

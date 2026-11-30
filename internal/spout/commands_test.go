@@ -70,7 +70,7 @@ func TestDiscover(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	reg, err := Discover(dir)
+	reg, err := Discover(Paths{Commands: dir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +128,7 @@ func TestDiscover(t *testing.T) {
 			t.Errorf("built-in %s is missing", b)
 		}
 	}
-	if len(reg.Commands) != 21 {
+	if len(reg.Commands) != 16+len(builtins) {
 		t.Errorf("commands = %v", reg.Commands)
 	}
 
@@ -181,14 +181,14 @@ func TestDiscover(t *testing.T) {
 		roots = append(roots, fmt.Sprintf("%s %s %s %v", it.Title, a.Title, a.Command, a.Confirm))
 	}
 	if want := []string{"Applications Open jane/apps false", "Ask Run jane/root-ask true", "Empty Trash Run jane/trash true",
-		"jane/gh-repo Open jane/gh-repo false", "{x} Run jane/root-braces false"}; !reflect.DeepEqual(roots, want) {
+		"jane/gh-repo Open jane/gh-repo false", "Store Open spout/store false", "{x} Run jane/root-braces false"}; !reflect.DeepEqual(roots, want) {
 		t.Errorf("RootItems = %q, want %q", roots, want)
 	}
 }
 
 func TestDiscoverMissingDir(t *testing.T) {
-	reg, err := Discover(filepath.Join(t.TempDir(), "missing"))
-	if err != nil || len(reg.Warnings) != 1 {
+	reg, err := Discover(Paths{Commands: filepath.Join(t.TempDir(), "missing")})
+	if err != nil || len(reg.Warnings) != 0 {
 		t.Errorf("reg = %#v, err = %v", reg, err)
 	}
 }
@@ -209,7 +209,7 @@ func TestHeaderBlock(t *testing.T) {
 	writeScript(t, dir, "o/long/main.sh", strings.Repeat("# a comment\n\n", 30)+"// @spout.root Long\n")
 	writeScript(t, dir, "o/late/main.sh", "# @spout.output hud\necho hi\n# @spout.root\n")
 	writeScript(t, dir, "o/block/main.c", "/* @spout.root \"Block Comment\" */\n/* @spout.output hud */\nint main() {}\n")
-	reg, _ := Discover(dir)
+	reg, _ := Discover(Paths{Commands: dir})
 	if c := reg.Commands["o/long"]; !c.Root || c.Title != "Long" {
 		t.Errorf("headers after many comment lines are read: %#v", c)
 	}
@@ -218,5 +218,32 @@ func TestHeaderBlock(t *testing.T) {
 	}
 	if c := reg.Commands["o/block"]; !c.Root || c.Title != "Block Comment" || c.Output != HUD {
 		t.Errorf("the */ that closes a one-line comment is not part of the value: %#v", c)
+	}
+}
+
+func TestKeywords(t *testing.T) {
+	dir := t.TempDir()
+	writeScript(t, dir, "o/kill/main.sh", "# @spout.root \"Kill Process\"\n# @spout.keywords pkill \"force quit\"\n# @spout.output hud\n")
+	writeScript(t, dir, "o/twice/main.sh", "# @spout.root\n# @spout.keywords a\n# @spout.keywords b\n# @spout.output hud\n")
+	writeScript(t, dir, "o/helper/main.sh", "# @spout.keywords lost\n# @spout.output hud\n")
+	reg, err := Discover(Paths{Commands: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	keywords := map[string]string{}
+	for _, it := range reg.RootItems() {
+		keywords[it.Kind] = it.Keywords
+	}
+	if keywords["o/kill"] != "pkill force quit" || keywords["o/twice"] != "a" {
+		t.Errorf("root Items' keywords = %q", keywords)
+	}
+	if c := reg.Commands["o/helper"]; c.Keywords != "" {
+		t.Errorf("keywords without @spout.root are ignored: %#v", c)
+	}
+	warnings := strings.Join(reg.Warnings, "\n")
+	for _, want := range []string{"o/twice: @spout.keywords is declared twice", "o/helper: @spout.keywords needs @spout.root"} {
+		if !strings.Contains(warnings, want) {
+			t.Errorf("warnings missing %q:\n%s", want, warnings)
+		}
 	}
 }

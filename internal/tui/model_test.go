@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -823,5 +825,35 @@ func TestKittyNeeds256Colours(t *testing.T) {
 	h.press("enter")
 	if strings.ContainsRune(h.m.View().Content, kitty.Placeholder) {
 		t.Error("16 colours cannot carry an image ID, so the pane uses half blocks")
+	}
+}
+
+func TestReloadAfterInstall(t *testing.T) {
+	h := newHarness(t, map[string]fakeCommand{
+		"o/shop": {root: true, run: func([]string) spout.Outcome {
+			return list(item("thing", nil, act("Install", "o/install")))
+		}},
+		"o/install": {run: func([]string) spout.Outcome {
+			return spout.Outcome{Kind: spout.ShowToast, Text: "Installed Thing, now on the root List", Reload: true}
+		}},
+	})
+	// The commands the registry loads again: the built-ins, and one that the
+	// install added.
+	dir := t.TempDir()
+	path := filepath.Join(dir, "o", "thing", "main.sh")
+	os.MkdirAll(filepath.Dir(path), 0o755)
+	os.WriteFile(path, []byte("#!/bin/sh\n# @spout.root Thing\n# @spout.output hud\n"), 0o755)
+	h.m.reg.Paths = spout.Paths{Commands: dir}
+
+	h.press("enter", "enter")
+	if h.m.toast != "Installed Thing, now on the root List" || h.breadcrumb() != "Spout › o/shop" {
+		t.Fatalf("toast = %q, breadcrumb = %q", h.m.toast, h.breadcrumb())
+	}
+	var roots []string
+	for _, it := range h.m.stack[0].list.items {
+		roots = append(roots, it.Title)
+	}
+	if !slices.Equal(roots, []string{"Store", "Thing"}) {
+		t.Errorf("the root List is built again from the loaded commands: %v", roots)
 	}
 }

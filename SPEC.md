@@ -315,7 +315,7 @@ Actions use these:
 |---|---|---|
 | `spout/open <target>` | Opens a file, app or URL with `open` on macOS or `xdg-open` on Linux. | `@spout.output hud` |
 | `spout/copy <text>` | Copies the text with `pbcopy`, `wl-copy` or `xclip`, falling back to OSC 52. Its message is "Copied to the clipboard". | `@spout.output hud` |
-| `spout/copy-file <path>` | Copies a file. Images (PNG, JPEG, GIF, TIFF on macOS; any `image/*` type on Linux) are copied as image data, so they paste into chats and editors; other files are copied as a file. Uses AppleScript on macOS and `wl-copy` or `xclip` on Linux. Its message is "Copied to the clipboard". | `@spout.output hud` |
+| `spout/copy-file <path>` | Copies a file. Images (PNG, JPEG, GIF, TIFF on macOS; on Linux, images recognised by their content, such as PNG, JPEG, GIF and WebP) are copied as image data, so they paste into chats and editors; other files are copied as a file. Uses AppleScript on macOS and `wl-copy` or `xclip` on Linux. Its message is "Copied to the clipboard". | `@spout.output hud` |
 | `spout/reveal <path>` | Shows a file or folder selected in the file manager: `open -R` on macOS, the `org.freedesktop.FileManager1` D-Bus interface on Linux, falling back to opening the folder that holds it. | `@spout.output hud` |
 | `spout/detail <text>…` | Shows its arguments, one per line, in a Detail. They are Markdown, like any Detail. | `@spout.output detail` |
 
@@ -402,7 +402,7 @@ The Store lists what the index lists. A workflow in Spout's repository builds th
 - The UI uses Bubble Tea and Lip Gloss, and Glamour for Markdown; matching uses `github.com/sahilm/fuzzy`.
 - Reads your commands from `$XDG_CONFIG_HOME/spout/commands/` and installed ones from `$XDG_DATA_HOME/spout/commands/`, which default to `~/.config/spout/commands/` and `~/.local/share/spout/commands/`. The lockfile is `$XDG_CONFIG_HOME/spout/installed`.
 - Built-ins are Go code compiled into the binary, without cgo. Where the platform needs them, they run its tools, such as `pbcopy`, `osascript`, `wl-copy`, `xdg-open` and `dbus-send`.
-- The Store's index is built by a scheduled workflow in this repository and published on its GitHub Pages site. Its URL is compiled into the binary.
+- The Store's index is built by `cmd/spout-index`, which `.github/workflows/index.yml` runs every day and publishes on this repository's GitHub Pages site. The denylist is `index/denylist.txt`. The index's URL is compiled into the binary.
 
 ## Parked
 

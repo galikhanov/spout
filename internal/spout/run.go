@@ -40,6 +40,12 @@ type Outcome struct {
 	// Dir is the folder of the command that printed Items or Text, which
 	// relative image paths in their Markdown are read from.
 	Dir string
+	// Clipboard is text for the terminal to put on the clipboard with OSC
+	// 52, when no clipboard tool could.
+	Clipboard string
+	// Reload says that the installed commands changed, so the registry is
+	// out of date.
+	Reload bool
 }
 
 // maxBadLinesShown bounds the lines that are not Items an error shows.
@@ -52,18 +58,30 @@ func Execute(ctx context.Context, reg *Registry, name string, args []string) Out
 	if !ok {
 		return failure("no command %s", name)
 	}
+	if cmd.run != nil {
+		return runBuiltin(ctx, reg, cmd, args)
+	}
 	return runCommand(ctx, cmd, args)
 }
 
-func runCommand(ctx context.Context, cmd *Command, args []string) Outcome {
-	var c *exec.Cmd
-	if cmd.Script != "" {
-		// sh names the script by its $0, which here is the command's name.
-		c = exec.CommandContext(ctx, "/bin/sh", append([]string{"-c", cmd.Script, cmd.Name}, args...)...)
-	} else {
-		c = exec.CommandContext(ctx, cmd.Path, args...)
-		c.Dir = filepath.Dir(cmd.Path)
+// runBuiltin runs a built-in in Spout's own process. What it returns is
+// read as a command's stdout would be.
+func runBuiltin(ctx context.Context, reg *Registry, cmd *Command, args []string) Outcome {
+	p, err := cmd.run(ctx, reg, args)
+	if ctx.Err() != nil {
+		return Outcome{Kind: Canceled}
 	}
+	if err != nil {
+		return failure("%s failed: %v", cmd.Name, err)
+	}
+	out := interpret(cmd, p.text, "")
+	out.Clipboard, out.Reload = p.clipboard, p.reload
+	return out
+}
+
+func runCommand(ctx context.Context, cmd *Command, args []string) Outcome {
+	c := exec.CommandContext(ctx, cmd.Path, args...)
+	c.Dir = filepath.Dir(cmd.Path)
 	killGroupOnCancel(c)
 	var stdout, stderr bytes.Buffer
 	c.Stdout = &stdout
@@ -84,22 +102,28 @@ func runCommand(ctx context.Context, cmd *Command, args []string) Outcome {
 		}
 		return Outcome{Kind: ShowError, Text: text}
 	}
+	return interpret(cmd, stdout.String(), c.Dir)
+}
+
+// interpret turns what cmd printed, running in folder dir, into the outcome
+// its @spout.output says.
+func interpret(cmd *Command, stdout, dir string) Outcome {
 	switch cmd.Output {
 	case Toast:
-		return Outcome{Kind: ShowToast, Text: strings.TrimSpace(stdout.String())}
+		return Outcome{Kind: ShowToast, Text: strings.TrimSpace(stdout)}
 	case HUD:
-		return Outcome{Kind: ShowHUD, Text: strings.TrimSpace(stdout.String())}
+		return Outcome{Kind: ShowHUD, Text: strings.TrimSpace(stdout)}
 	case Detail:
-		if !utf8.Valid(stdout.Bytes()) {
+		if !utf8.ValidString(stdout) {
 			return failure("%s printed binary data, which a Detail cannot show. To show an image, print Markdown that links to it, such as ![](/path/to/image.png).", cmd.Name)
 		}
-		return Outcome{Kind: ShowDetail, Text: strings.TrimRight(stdout.String(), "\n"), Dir: c.Dir}
+		return Outcome{Kind: ShowDetail, Text: strings.TrimRight(stdout, "\n"), Dir: dir}
 	}
-	items, bad := parseOutput(stdout.String(), cmd.Items)
+	items, bad := parseOutput(stdout, cmd.Items)
 	if len(bad) > 0 {
 		return failure("%s", badLinesText(cmd, bad))
 	}
-	return Outcome{Kind: ShowList, Items: items, Dir: c.Dir}
+	return Outcome{Kind: ShowList, Items: items, Dir: dir}
 }
 
 // badLinesText explains why the lines in bad, which cmd printed, are not

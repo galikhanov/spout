@@ -5,9 +5,7 @@ import (
 	"context"
 	"image"
 	pngenc "image/png"
-	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -39,7 +37,7 @@ func TestExecute(t *testing.T) {
 	writeScript(t, dir, "t/quiet/main.sh", "# @spout.output hud\n")
 	writeScript(t, dir, "t/stdin/main.sh", "# @spout.output hud\nread x && exit 1 || exit 0\n")
 	writeScript(t, dir, "t/slow/main.sh", "# @spout.output hud\nsleep 5\n")
-	reg, err := Discover(dir)
+	reg, err := Discover(Paths{Commands: dir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +127,7 @@ func TestExecute(t *testing.T) {
 }
 
 func TestBuiltins(t *testing.T) {
-	reg, err := Discover(t.TempDir())
+	reg, err := Discover(Paths{Commands: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,21 +146,5 @@ func TestBuiltins(t *testing.T) {
 	}
 	if c := reg.Commands["spout/open"]; c == nil || c.Output != HUD {
 		t.Errorf("spout/open = %#v", c)
-	}
-
-	// Built-ins run with /bin/sh from the binary, so each must be one shell
-	// script with nothing beside it.
-	err = fs.WalkDir(builtinFiles, "builtins", func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		data, _ := builtinFiles.ReadFile(p)
-		if path.Base(p) != "main.sh" || !strings.HasPrefix(string(data), "#!/bin/sh\n") {
-			t.Errorf("%s: a built-in is a main.sh file for /bin/sh", p)
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
 }

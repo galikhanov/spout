@@ -203,6 +203,12 @@ func parseOutput(out string, specs []ItemSpec) (items []Item, bad []badLine) {
 	return items, bad
 }
 
+var encoder = strings.NewReplacer(`\`, `\\`, "\t", `\t`, "\n", `\n`, "\r", "")
+
+// encode escapes a column's value as a command prints it, so decode gives
+// the value back.
+func encode(value string) string { return encoder.Replace(value) }
+
 // decode turns the escapes \t, \n and \\ into the characters they stand for.
 // Any other backslash is kept as is.
 func decode(field string) string {

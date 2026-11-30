@@ -18,15 +18,15 @@ func main() {
 }
 
 func run() int {
-	dir, err := spout.CommandsDir()
+	paths, err := spout.DefaultPaths()
 	if err != nil {
 		return fail(err)
 	}
-	reg, err := spout.Discover(dir)
+	reg, err := spout.Discover(paths)
 	if err != nil {
 		return fail(err)
 	}
-	final, err := tea.NewProgram(tui.New(reg, dir)).Run()
+	final, err := tea.NewProgram(tui.New(reg, paths.Commands)).Run()
 	if errors.Is(err, tea.ErrInterrupted) {
 		return tui.ExitBack
 	}

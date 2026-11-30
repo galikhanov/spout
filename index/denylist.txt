@@ -1,0 +1,2 @@
+# Owners whose spout-commands repositories the Store's index leaves out,
+# one GitHub account per line.

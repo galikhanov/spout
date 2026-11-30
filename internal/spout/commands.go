@@ -14,17 +14,18 @@ import (
 	"strings"
 )
 
-// Command is an executable found under the commands directory, or a
-// built-in.
+// Command is an executable found in a commands folder, or a built-in.
 type Command struct {
 	Name string
-	// Path is the command's main file. A built-in has none: Script is its
-	// shell script instead, which runs with /bin/sh.
-	Path   string
-	Script string
-	// Root lists the command on the root List, as an Item titled Title.
-	Root  bool
-	Title string
+	// Path is the command's main file. A built-in has none: run is the Go
+	// function that runs it instead.
+	Path string
+	run  builtinFunc
+	// Root lists the command on the root List, as an Item titled Title and
+	// matched by Keywords too.
+	Root     bool
+	Title    string
+	Keywords string
 	// Confirm asks, with an Alert titled by Title, before the command runs
 	// from the root List. Other Lists' actions ask only when they are marked
 	// --confirm themselves.
@@ -68,10 +69,28 @@ func (c *Command) Kind(name string) *ItemSpec {
 	return &c.Items[i]
 }
 
-// Registry holds every usable command, plus warnings about files that were skipped.
+// Registry holds every usable command, plus warnings about files that were
+// skipped. Paths are where it was loaded from, and GitHub is where the
+// Store's built-ins install commands from.
 type Registry struct {
 	Commands map[string]*Command
 	Warnings []string
+	Paths    Paths
+	GitHub   *GitHub
+	// local are the owners in Paths.Commands, whose commands are your own
+	// and never installed.
+	local map[string]bool
+}
+
+// Paths are where Spout reads commands from and records what it installed.
+type Paths struct {
+	// Commands holds your own commands and Installed those installed from
+	// the Store. An owner folder in Commands hides the one of the same name
+	// in Installed.
+	Commands, Installed string
+	// Lockfile records the installed root commands and the commit of each
+	// owner they come from.
+	Lockfile string
 }
 
 const builtinOwner = "spout"
@@ -87,59 +106,107 @@ func ValidName(name string) bool {
 	return ok && nameSegment.MatchString(owner) && nameSegment.MatchString(cmd)
 }
 
-// CommandsDir returns $XDG_CONFIG_HOME/spout/commands, defaulting to ~/.config.
-func CommandsDir() (string, error) {
-	if x := os.Getenv("XDG_CONFIG_HOME"); x != "" {
-		return filepath.Join(x, "spout", "commands"), nil
+// DefaultPaths are $XDG_CONFIG_HOME/spout/commands for your own commands,
+// $XDG_DATA_HOME/spout/commands for installed ones and
+// $XDG_CONFIG_HOME/spout/installed for the lockfile, defaulting to ~/.config
+// and ~/.local/share.
+func DefaultPaths() (Paths, error) {
+	config, data := os.Getenv("XDG_CONFIG_HOME"), os.Getenv("XDG_DATA_HOME")
+	if config == "" || data == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return Paths{}, err
+		}
+		if config == "" {
+			config = filepath.Join(home, ".config")
+		}
+		if data == "" {
+			data = filepath.Join(home, ".local", "share")
+		}
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(home, ".config", "spout", "commands"), nil
+	return Paths{
+		Commands:  filepath.Join(config, "spout", "commands"),
+		Installed: filepath.Join(data, "spout", "commands"),
+		Lockfile:  filepath.Join(config, "spout", "installed"),
+	}, nil
 }
 
-// Discover loads the built-in commands and the commands in dir, laid out as
-// <owner>/<command>/main.*. Problems with individual files become warnings
-// rather than errors.
-func Discover(dir string) (*Registry, error) {
+// Discover loads the built-in commands, your own commands and the installed
+// ones, each folder laid out as <owner>/<command>/main.*, and compares the
+// installed commands with the lockfile. Problems with individual files
+// become warnings rather than errors. An empty path is skipped.
+func Discover(p Paths) (*Registry, error) {
+	reg := &Registry{Commands: map[string]*Command{}, Paths: p, GitHub: DefaultGitHub}
+	reg.addBuiltins()
+	local, err := reg.addFolder(p.Commands, nil)
+	if err != nil {
+		return nil, err
+	}
+	reg.local = local
+	if _, err := reg.addFolder(p.Installed, local); err != nil {
+		return nil, err
+	}
+	if p.Lockfile != "" {
+		if lock, err := ReadLock(p.Lockfile); err != nil {
+			reg.warn("%v", err)
+		} else {
+			reg.warnMissing(lock)
+		}
+	}
+	reg.checkReferences()
+	return reg, nil
+}
+
+// loadFolder loads the commands in dir alone, without the built-ins, as
+// they are about to be installed or were installed.
+func loadFolder(dir string) (*Registry, error) {
+	reg := &Registry{Commands: map[string]*Command{}}
+	_, err := reg.addFolder(dir, nil)
+	return reg, err
+}
+
+// addFolder adds the commands in dir, laid out as <owner>/<command>/main.*,
+// except those of the owners in skip, and returns the owners it found. A
+// folder that does not exist has no commands.
+func (r *Registry) addFolder(dir string, skip map[string]bool) (map[string]bool, error) {
+	found := map[string]bool{}
+	if dir == "" {
+		return found, nil
+	}
 	// Each command runs in its own folder, so its path must not depend on
 	// the folder Spout runs in.
 	dir, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, err
 	}
-	reg := &Registry{Commands: map[string]*Command{}}
-	reg.addBuiltins()
 	owners, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		reg.warn("commands directory %s does not exist", dir)
-		reg.checkReferences()
-		return reg, nil
+		return found, nil
 	}
 	if err != nil {
 		return nil, err
 	}
 	for _, o := range owners {
-		if hidden(o.Name()) {
+		if hidden(o.Name()) || skip[o.Name()] {
 			continue
 		}
 		ownerPath := filepath.Join(dir, o.Name())
 		if !isDir(ownerPath) {
-			reg.warn("%s: commands live in <owner>/<command>/main.*, file ignored", o.Name())
+			r.warn("%s: commands live in <owner>/<command>/main.*, file ignored", o.Name())
 			continue
 		}
 		if o.Name() == builtinOwner {
-			reg.warn("%s/: the spout owner is reserved for built-ins, folder ignored", o.Name())
+			r.warn("%s/: the spout owner is reserved for built-ins, folder ignored", o.Name())
 			continue
 		}
 		if !nameSegment.MatchString(o.Name()) {
-			reg.warn("%s/: invalid owner name (use a-z, 0-9 and -), folder ignored", o.Name())
+			r.warn("%s/: invalid owner name (use a-z, 0-9 and -), folder ignored", o.Name())
 			continue
 		}
+		found[o.Name()] = true
 		cmds, err := os.ReadDir(ownerPath)
 		if err != nil {
-			reg.warn("%s/: %v", o.Name(), err)
+			r.warn("%s/: %v", o.Name(), err)
 			continue
 		}
 		for _, c := range cmds {
@@ -148,11 +215,58 @@ func Discover(dir string) (*Registry, error) {
 			if hidden(c.Name()) || !isDir(cmdPath) {
 				continue
 			}
-			reg.add(o.Name()+"/"+c.Name(), cmdPath)
+			r.add(o.Name()+"/"+c.Name(), cmdPath)
 		}
 	}
-	reg.checkReferences()
-	return reg, nil
+	return found, nil
+}
+
+// warnMissing warns when the lockfile lists root commands that are not
+// installed, or that reach commands which are not, as on a new machine.
+func (r *Registry) warnMissing(lock Lock) {
+	switch missing := r.MissingRoots(lock); len(missing) {
+	case 0:
+	case 1:
+		r.warn("the lockfile lists %s, which is not installed: open the Store to install it", missing[0])
+	default:
+		r.warn("%d commands in the lockfile are not installed: open the Store to install them", len(missing))
+	}
+}
+
+// MissingRoots are the lockfile's root commands that are not loaded, or
+// that reach a command which is not. Those of your own owners are not
+// installed, so they are never missing.
+func (r *Registry) MissingRoots(lock Lock) []string {
+	var missing []string
+	for _, root := range lock.Roots {
+		if r.local[ownerOf(root)] {
+			continue
+		}
+		if slices.ContainsFunc(r.reach(root), func(n string) bool { return !r.Exists(n) }) {
+			missing = append(missing, root)
+		}
+	}
+	return missing
+}
+
+// reach is name and every command it reaches through its actions, as far as
+// the loaded commands tell.
+func (r *Registry) reach(name string) []string {
+	seen := []string{name}
+	for i := 0; i < len(seen); i++ {
+		c := r.Commands[seen[i]]
+		if c == nil {
+			continue
+		}
+		for _, s := range c.Items {
+			for _, a := range s.Actions {
+				if !slices.Contains(seen, a.Command) {
+					seen = append(seen, a.Command)
+				}
+			}
+		}
+	}
+	return seen
 }
 
 func isDir(path string) bool {
@@ -184,7 +298,7 @@ func (r *Registry) RootItems() []Item {
 		if c.Output.final() {
 			verb = "Run"
 		}
-		items[i] = Item{Kind: c.Name, Title: c.Title, Actions: []Action{{Title: verb, Command: c.Name, Confirm: c.Confirm}}}
+		items[i] = Item{Kind: c.Name, Title: c.Title, Keywords: c.Keywords, Actions: []Action{{Title: verb, Command: c.Name, Confirm: c.Confirm}}}
 	}
 	return items
 }
@@ -255,7 +369,7 @@ func (r *Registry) mainFile(name, dir string) (string, bool) {
 func (r *Registry) define(cmd *Command, headers []header) {
 	name := cmd.Name
 	cmd.Title, cmd.Output = name, List
-	outputSeen := false
+	outputSeen, keywordsSeen := false, false
 	var actions []string
 	for _, h := range headers {
 		switch h.key {
@@ -265,6 +379,13 @@ func (r *Registry) define(cmd *Command, headers []header) {
 				continue
 			}
 			r.parseRoot(cmd, h.value)
+		case "keywords":
+			if keywordsSeen {
+				r.warn("%s: @spout.keywords is declared twice, the first one is used", name)
+				continue
+			}
+			keywordsSeen = true
+			r.parseKeywords(cmd, h.value)
 		case "output":
 			if outputSeen {
 				r.warn("%s: @spout.output is declared twice, the first one is used", name)
@@ -297,6 +418,10 @@ func (r *Registry) define(cmd *Command, headers []header) {
 	}
 	for _, s := range cmd.Items {
 		r.warnUnusedColumns(name, s)
+	}
+	if cmd.Keywords != "" && !cmd.Root {
+		r.warn("%s: @spout.keywords needs @spout.root, ignored", name)
+		cmd.Keywords = ""
 	}
 	switch {
 	case cmd.Output != List && len(cmd.Items) > 0:
@@ -444,6 +569,17 @@ func (r *Registry) parseRoot(cmd *Command, value string) {
 		title = plainField(words[0])
 	}
 	cmd.Root, cmd.Confirm, cmd.Title = true, confirm, title
+}
+
+// parseKeywords reads the value of an @spout.keywords header, `<word>…`,
+// split into words like the other header values.
+func (r *Registry) parseKeywords(cmd *Command, value string) {
+	words, err := splitWords(value)
+	if err != nil {
+		r.warn("%s: @spout.keywords %s: %v, ignored", cmd.Name, value, err)
+		return
+	}
+	cmd.Keywords = plainField(strings.Join(words, " "))
 }
 
 // parseFlags reads the flags at the start of an @spout.action or @spout.root

@@ -38,7 +38,7 @@ var DefaultGitHub = &GitHub{
 	Web:      "https://github.com",
 	Codeload: "https://codeload.github.com",
 	API:      "https://api.github.com",
-	Index:    "https://galikhanov.github.io/spout/index.json",
+	Index:    "https://raw.githubusercontent.com/galikhanov/spout/index/index.json",
 }
 
 // repoName is the name of the repository every owner publishes in.

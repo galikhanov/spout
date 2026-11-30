@@ -1,5 +1,7 @@
-# Builds the Store's index every day and publishes it on GitHub Pages, where
-# Spout reads index.json. report.json next to it says what was left out.
+# Builds the Store's index every day and publishes it on the index branch,
+# where Spout reads index.json from raw.githubusercontent.com. report.json
+# next to it says what was left out. The branch holds one commit, replaced on
+# every run, so its history does not grow.
 name: Index
 
 on:
@@ -8,16 +10,14 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
-  pages: write
-  id-token: write
+  contents: write
 
 concurrency:
   group: index
   cancel-in-progress: false
 
 jobs:
-  build:
+  index:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -28,16 +28,13 @@ jobs:
         run: go run ./cmd/spout-index -out site -denylist index/denylist.txt
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: site
-
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@v4
+      - name: Publish it on the index branch
+        working-directory: site
+        run: |
+          git init -q -b index
+          git add index.json report.json
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "Index of $(date -u +%Y-%m-%d)"
+          git push -q -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:index
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

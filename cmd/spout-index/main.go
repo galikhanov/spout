@@ -1,7 +1,8 @@
 // Command spout-index builds the Store's index: it finds every public
 // repository named spout-commands on GitHub and writes index.json, the root
 // commands that install cleanly, and report.json, what it left out and why.
-// The index workflow runs it every day and publishes both on GitHub Pages.
+// The index workflow runs it every day and publishes both on the repository's
+// index branch.
 package main
 
 import (

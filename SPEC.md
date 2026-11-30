@@ -394,7 +394,7 @@ The Store lists what the index lists. A workflow in Spout's repository builds th
 - It finds the repositories on GitHub named exactly `spout-commands`, except those on a denylist kept in Spout's repository. A command is listed by being pushed: there is nothing to submit.
 - It reads their headers with Spout's own code, built from the same commit.
 - It lists each root command that loads without a startup warning, together with every command it reaches. The commands it leaves out, and why, are in a report published next to the index, so authors can see what to fix.
-- It publishes `index.json`, which states the version of its format, and the report on the GitHub Pages site of Spout's repository. The index holds what the Store shows and the head of each repository: titles, keywords, READMEs and stars, never code.
+- It publishes `index.json`, which states the version of its format, and the report on the `index` branch of Spout's repository, as one commit that replaces the last. Spout reads the index from `raw.githubusercontent.com`. The index holds what the Store shows and the head of each repository: titles, keywords, READMEs and stars, never code.
 
 ## Implementation
 
@@ -402,7 +402,7 @@ The Store lists what the index lists. A workflow in Spout's repository builds th
 - The UI uses Bubble Tea and Lip Gloss, and Glamour for Markdown; matching uses `github.com/sahilm/fuzzy`.
 - Reads your commands from `$XDG_CONFIG_HOME/spout/commands/` and installed ones from `$XDG_DATA_HOME/spout/commands/`, which default to `~/.config/spout/commands/` and `~/.local/share/spout/commands/`. The lockfile is `$XDG_CONFIG_HOME/spout/installed`.
 - Built-ins are Go code compiled into the binary, without cgo. Where the platform needs them, they run its tools, such as `pbcopy`, `osascript`, `wl-copy`, `xdg-open` and `dbus-send`.
-- The Store's index is built by `cmd/spout-index`, which `.github/workflows/index.yml` runs every day and publishes on this repository's GitHub Pages site. The denylist is `index/denylist.txt`. The index's URL is compiled into the binary.
+- The Store's index is built by `cmd/spout-index`, which `.github/workflows/index.yml` runs every day and force-pushes to this repository's `index` branch. The denylist is `index/denylist.txt`. The index's URL is compiled into the binary.
 
 ## Parked
 

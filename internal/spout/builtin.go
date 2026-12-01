@@ -38,9 +38,7 @@ var builtins = []builtin{
 	{"detail", "# @spout.output detail", detail},
 	{"store", storeHeaders, store},
 	{"install", "# @spout.output toast", install},
-	{"review-install", reviewInstallHeaders, reviewInstall},
 	{"update", "# @spout.output toast", update},
-	{"review-update", reviewUpdateHeaders, reviewUpdate},
 	{"uninstall", "# @spout.output toast", uninstall},
 }
 

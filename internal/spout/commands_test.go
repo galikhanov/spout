@@ -27,7 +27,7 @@ func TestDiscover(t *testing.T) {
 	writeScript(t, dir, "jane/gh-repo/main.py", "# @spout.root\n# @spout.item repo title owner name\n# @spout.action repo PRs jane/gh-pr {owner} {name}\n")
 	writeScript(t, dir, "jane/gh-pr/main", "// @spout.item pr title number author\n// @spout.item pr title keywords\n"+
 		"// @spout.item draft subtitle\n// @spout.item odd title Colour\n// @spout.item Bad title\n// @spout.item lonely title\n"+
-		"// @spout.action pr --confirm 'Close #{number}' jane/gh-close {number} \"by {title}\"\n"+
+		"// @spout.action pr --confirm 'Close #{number}, {title}?' 'Close #{number}' jane/gh-close {number} \"by {title}\"\n"+
 		"// @spout.action pr Gone jane/gone\n"+
 		"// @spout.action pr Again jane/gone\n"+
 		"// @spout.action ghost Show spout/detail\n"+
@@ -41,10 +41,12 @@ func TestDiscover(t *testing.T) {
 		"// @spout.actions\n")
 	writeScript(t, dir, "jane/gh-close/main.sh", "# @spout.output toast\n")
 	writeScript(t, dir, "jane/silent/main.sh", "")
-	writeScript(t, dir, "jane/trash/main.sh", "# @spout.root --confirm \"Empty Trash\"\n# @spout.root Again\n# @spout.output hud\n")
+	writeScript(t, dir, "jane/trash/main.sh", "# @spout.root --confirm \"Empty the Trash?\" \"Empty Trash\"\n# @spout.root Again\n# @spout.output hud\n")
 	writeScript(t, dir, "jane/root-flag/main.sh", "# @spout.root --loud\n# @spout.output hud\n")
 	writeScript(t, dir, "jane/root-words/main.sh", "# @spout.root One two three\n# @spout.output hud\n")
-	writeScript(t, dir, "jane/root-ask/main.sh", "# @spout.root --confirm Ask\n# @spout.output hud\n")
+	writeScript(t, dir, "jane/root-ask/main.sh", "# @spout.root --confirm Sure? Ask\n# @spout.output hud\n")
+	writeScript(t, dir, "jane/root-unasked/main.sh", "# @spout.root --confirm\n# @spout.output hud\n")
+	writeScript(t, dir, "jane/root-twice/main.sh", "# @spout.root --confirm One? --confirm Two? Twice\n# @spout.output hud\n")
 	writeScript(t, dir, "jane/root-braces/main.sh", "# @spout.root \"{x}\"\n# @spout.output hud\n")
 	writeScript(t, dir, "jane/old/main.sh", "# @spout.start\n# @spout.title Old\n# @spout.confirm\n# @spout.final\n")
 	writeScript(t, dir, "jane/loud/main.sh", "# @spout.output hud\n# @spout.item x title\n# @spout.action x Show spout/detail\n")
@@ -76,7 +78,7 @@ func TestDiscover(t *testing.T) {
 	}
 
 	apps := reg.Commands["jane/apps"]
-	if apps == nil || !apps.Root || apps.Confirm || apps.Title != "Applications" || filepath.Base(apps.Path) != "main.sh" ||
+	if apps == nil || !apps.Root || apps.Confirm != "" || apps.Title != "Applications" || filepath.Base(apps.Path) != "main.sh" ||
 		len(apps.Items) != 1 || apps.Items[0].String() != "app title subtitle detail path" || len(apps.Items[0].Actions) != 1 {
 		t.Errorf("jane/apps = %#v", apps)
 	}
@@ -85,8 +87,12 @@ func TestDiscover(t *testing.T) {
 		pr.Kind("lonely") == nil || len(pr.Kind("lonely").Actions) != 0 {
 		t.Fatalf("jane/gh-pr = %#v", pr)
 	}
-	if a := pr.Kind("pr").Actions[0]; !a.Confirm || a.Command != "jane/gh-close" || len(a.Args) != 2 {
+	if a := pr.Kind("pr").Actions[0]; a.Confirm == nil || a.Command != "jane/gh-close" || len(a.Args) != 2 {
 		t.Errorf("jane/gh-pr's first action = %#v", a)
+	}
+	spec := *pr.Kind("pr")
+	if a := spec.Actions[0].fill(spec, []string{"Fix it", "42", "jane"}); a.Confirm != "Close #42, Fix it?" || a.Title != "Close #42" {
+		t.Errorf("a --confirm question is filled in like the title: %#v", a)
 	}
 	if c := reg.Commands["jane/loud"]; c == nil || len(c.Items) != 0 {
 		t.Errorf("jane/loud = %#v", c)
@@ -94,16 +100,16 @@ func TestDiscover(t *testing.T) {
 	if c := reg.Commands["jane/gh-close"]; c == nil || c.Output != Toast || c.Root {
 		t.Errorf("jane/gh-close = %#v", c)
 	}
-	if c := reg.Commands["jane/trash"]; c == nil || !c.Root || !c.Confirm || c.Title != "Empty Trash" {
+	if c := reg.Commands["jane/trash"]; c == nil || !c.Root || c.Confirm != "Empty the Trash?" || c.Title != "Empty Trash" {
 		t.Errorf("jane/trash = %#v", c)
 	}
 	if c := reg.Commands["jane/gh-repo"]; c == nil || !c.Root || c.Title != "jane/gh-repo" {
 		t.Errorf("a root command without a title is titled by its name: %#v", c)
 	}
-	if c := reg.Commands["jane/root-ask"]; c == nil || !c.Root || !c.Confirm || c.Title != "Ask" {
+	if c := reg.Commands["jane/root-ask"]; c == nil || !c.Root || c.Confirm != "Sure?" || c.Title != "Ask" {
 		t.Errorf("jane/root-ask = %#v", c)
 	}
-	for _, n := range []string{"jane/root-flag", "jane/root-words", "jane/old"} {
+	for _, n := range []string{"jane/root-flag", "jane/root-words", "jane/old", "jane/root-unasked", "jane/root-twice"} {
 		if c := reg.Commands[n]; c == nil || c.Root {
 			t.Errorf("%s should be left off the root List: %#v", n, c)
 		}
@@ -128,7 +134,7 @@ func TestDiscover(t *testing.T) {
 			t.Errorf("built-in %s is missing", b)
 		}
 	}
-	if len(reg.Commands) != 16+len(builtins) {
+	if len(reg.Commands) != 18+len(builtins) {
 		t.Errorf("commands = %v", reg.Commands)
 	}
 
@@ -154,6 +160,8 @@ func TestDiscover(t *testing.T) {
 		"jane/trash: @spout.root is declared twice",
 		"jane/root-flag: @spout.root --loud: unknown flag --loud",
 		"jane/root-words: @spout.root One two three: takes one title",
+		"jane/root-unasked: @spout.root --confirm: --confirm needs a question",
+		"jane/root-twice: @spout.root --confirm One? --confirm Two? Twice: --confirm is given twice",
 		"jane/old: unknown header @spout.start",
 		"jane/old: unknown header @spout.title",
 		"jane/old: unknown header @spout.confirm",
@@ -178,10 +186,10 @@ func TestDiscover(t *testing.T) {
 	var roots []string
 	for _, it := range reg.RootItems() {
 		a := it.Actions[0]
-		roots = append(roots, fmt.Sprintf("%s %s %s %v", it.Title, a.Title, a.Command, a.Confirm))
+		roots = append(roots, fmt.Sprintf("%s %s %s %q", it.Title, a.Title, a.Command, a.Confirm))
 	}
-	if want := []string{"Applications Open jane/apps false", "Ask Run jane/root-ask true", "Empty Trash Run jane/trash true",
-		"jane/gh-repo Open jane/gh-repo false", "Store Open spout/store false", "{x} Run jane/root-braces false"}; !reflect.DeepEqual(roots, want) {
+	if want := []string{`Applications Open jane/apps ""`, `Ask Run jane/root-ask "Sure?"`, `Empty Trash Run jane/trash "Empty the Trash?"`,
+		`jane/gh-repo Open jane/gh-repo ""`, `Store Open spout/store ""`, `{x} Run jane/root-braces ""`}; !reflect.DeepEqual(roots, want) {
 		t.Errorf("RootItems = %q, want %q", roots, want)
 	}
 }

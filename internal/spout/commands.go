@@ -26,10 +26,10 @@ type Command struct {
 	Root     bool
 	Title    string
 	Keywords string
-	// Confirm asks, with an Alert titled by Title, before the command runs
-	// from the root List. Other Lists' actions ask only when they are marked
+	// Confirm is the question an Alert asks before the command runs from the
+	// root List, or empty. Other Lists' actions ask only when they are marked
 	// --confirm themselves.
-	Confirm bool
+	Confirm string
 	// Output says where Spout shows what the command prints.
 	Output Output
 	// Items are the kinds of Item this command prints, from its @spout.item
@@ -482,7 +482,8 @@ func (r *Registry) warnUnusedColumns(name string, spec ItemSpec) {
 }
 
 // parseAction reads the value of an @spout.action header,
-// `<kind> [--confirm] <title> <command> [<arg>…]`, and adds it to its kind.
+// `<kind> [--confirm <question>] <title> <command> [<arg>…]`, and adds it to
+// its kind.
 // A malformed declaration is reported as a warning and ignored.
 func (r *Registry) parseAction(cmd *Command, value string) {
 	bad := func(format string, args ...any) {
@@ -503,9 +504,18 @@ func (r *Registry) parseAction(cmd *Command, value string) {
 		return
 	}
 	var a ActionSpec
-	if a.Confirm, words, err = parseFlags(words[1:]); err != nil {
+	question, confirm, words, err := parseFlags(words[1:])
+	if err != nil {
 		bad("%v", err)
 		return
+	}
+	if confirm {
+		q, err := parseTemplate(question)
+		if err != nil {
+			bad("%v", err)
+			return
+		}
+		a.Confirm = &q
 	}
 	if len(words) < 2 {
 		bad("needs a title and a command")
@@ -543,7 +553,8 @@ func parseRun(a *ActionSpec, spec *ItemSpec, words []string) error {
 	return nil
 }
 
-// parseRoot reads the value of an @spout.root header, `[--confirm] [<title>]`.
+// parseRoot reads the value of an @spout.root header,
+// `[--confirm <question>] [<title>]`.
 // A malformed declaration is reported as a warning and ignored, which leaves
 // the command off the root List.
 func (r *Registry) parseRoot(cmd *Command, value string) {
@@ -555,7 +566,7 @@ func (r *Registry) parseRoot(cmd *Command, value string) {
 		bad("%v", err)
 		return
 	}
-	confirm, words, err := parseFlags(words)
+	question, _, words, err := parseFlags(words)
 	if err != nil {
 		bad("%v", err)
 		return
@@ -568,7 +579,7 @@ func (r *Registry) parseRoot(cmd *Command, value string) {
 	if len(words) == 1 && plainField(words[0]) != "" {
 		title = plainField(words[0])
 	}
-	cmd.Root, cmd.Confirm, cmd.Title = true, confirm, title
+	cmd.Root, cmd.Confirm, cmd.Title = true, plainField(question), title
 }
 
 // parseKeywords reads the value of an @spout.keywords header, `<word>…`,
@@ -583,16 +594,22 @@ func (r *Registry) parseKeywords(cmd *Command, value string) {
 }
 
 // parseFlags reads the flags at the start of an @spout.action or @spout.root
-// value and returns the words after them.
-func parseFlags(words []string) (confirm bool, rest []string, err error) {
+// value and returns the words after them. Its one flag, --confirm, takes the
+// question its Alert asks.
+func parseFlags(words []string) (question string, confirm bool, rest []string, err error) {
 	for len(words) > 0 && strings.HasPrefix(words[0], "--") {
-		if words[0] != "--confirm" {
-			return false, nil, fmt.Errorf("unknown flag %s", words[0])
+		switch {
+		case words[0] != "--confirm":
+			return "", false, nil, fmt.Errorf("unknown flag %s", words[0])
+		case confirm:
+			return "", false, nil, errors.New("--confirm is given twice")
+		case len(words) < 2 || strings.TrimSpace(words[1]) == "":
+			return "", false, nil, errors.New("--confirm needs a question, such as --confirm \"Empty the Trash?\"")
 		}
-		confirm = true
-		words = words[1:]
+		question, confirm = words[1], true
+		words = words[2:]
 	}
-	return confirm, words, nil
+	return question, confirm, words, nil
 }
 
 // checkReferences warns about commands that actions run but that are not

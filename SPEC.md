@@ -59,7 +59,7 @@ example/process-list  ──Quit sleep──▶  example/process-kill
 # @spout.root "Kill Process"
 # @spout.item process title subtitle keywords accessories pid path
 # @spout.action process "Quit {title}" example/process-kill {pid} TERM {title}
-# @spout.action process --confirm "Force quit {title}" example/process-kill {pid} KILL {title}
+# @spout.action process --confirm "Force quit {title}? Unsaved changes are lost." "Force quit {title}" example/process-kill {pid} KILL {title}
 # @spout.action process "Copy PID" spout/copy {pid}
 # @spout.action process "Copy path" spout/copy {path}
 printf 'process\t%s\tpid %s\t%s\t%s\t%s\t%s\n' "$name" "$pid" "$pid" "$usage" "$pid" "$path"
@@ -112,13 +112,13 @@ The output is an error (see *Running a command*) if any line:
 An action is what an Item does: a title, the command it runs and that command's arguments. Each kind declares its actions in order with `@spout.action`, and every Item of that kind gets them:
 
 ```sh
-# @spout.action <kind> [--confirm] <title> <command> [<arg>…]
+# @spout.action <kind> [--confirm <question>] <title> <command> [<arg>…]
 ```
 
 - The value is split into words like a shell would: words are separated by spaces, `"…"` and `'…'` quote, and a backslash escapes the next character outside single quotes. Nothing is expanded.
-- `--confirm` asks before running the action, with an Alert titled by the action's title (see *Alert*). It is for actions that cannot be undone, such as Force quit. `@spout.root` takes the same flag for the root List. Confirmation belongs to the action, not the command: an action that runs a command another List confirms asks only if it is marked `--confirm` itself.
+- `--confirm <question>` asks `<question>` in an Alert before running the action (see *Alert*), such as `--confirm "Force quit {title}? Unsaved changes are lost."`. It is for actions that cannot be undone. The question is required: the title names the action in the ActionPanel and the key hints, and the question asks about it. `@spout.root` takes the same flag for the root List. Confirmation belongs to the action, not the command: an action that runs a command another List confirms asks only if it is marked `--confirm` itself.
 - `<command>` is the full name of a command or a built-in.
-- The title and the arguments are templates, filled in from the Item:
+- The title, the question and the arguments are templates, filled in from the Item:
 
 | Placeholder | Becomes |
 |---|---|
@@ -176,7 +176,7 @@ Headers are read from the top of the `main` file, the header block. It ends at t
 
 | Header | Meaning |
 |---|---|
-| `@spout.root [--confirm] [<title>]` | Lists the command on the root List, as an Item titled `<title>`, and runs it from there with no arguments. The title defaults to the command name. Its one action is **Open** when the command opens a view and **Run** when it is final. The value is split into words like an `@spout.action` value, so a title with spaces is quoted; the title is plain text, with no placeholders. `--confirm` works as it does there, and the Alert asks with the title, so a confirmed command's title reads as a question, such as "Empty Trash". |
+| `@spout.root [--confirm <question>] [<title>]` | Lists the command on the root List, as an Item titled `<title>`, and runs it from there with no arguments. The title defaults to the command name. Its one action is **Open** when the command opens a view and **Run** when it is final. The value is split into words like an `@spout.action` value, so a title with spaces is quoted; the title and the question are plain text, with no placeholders. `--confirm` works as it does there, as in `@spout.root --confirm "Empty the Trash?" "Empty Trash"`. |
 | `@spout.keywords <word>…` | Words that find the command on the root List and in the Store, as the `keywords` field finds an Item: matched together with the title, never shown. The value is split into words like an `@spout.action` value. Only valid together with `@spout.root`. |
 | `@spout.item <kind> <column>…` | Declares one kind of Item this command prints: its name and the names of its columns, in order. Kind and column names use `a-z`, `0-9` and `-`, and `title` is required. Repeat the header for each kind. Required when the command's output is `list`, and not allowed otherwise. |
 | `@spout.action <kind> …` | Declares one action of a kind (see *Actions*). Repeat it for each action, in order. A kind with no actions shows its Items, and Enter does nothing on them. |
@@ -185,11 +185,11 @@ Headers are read from the top of the `main` file, the header block. It ends at t
 At startup Spout warns about the following on the root List or, when there are no root commands, in the Detail that says so. The declaration a warning is about is ignored:
 
 - unknown headers, and unknown or repeated `@spout.output` values; an unknown value is treated as `list`,
-- `@spout.root` declarations that are malformed, repeated or use an unknown flag; a malformed one leaves the command off the root List,
+- `@spout.root` declarations that are malformed, repeated, use an unknown flag, or use `--confirm` without a question or more than once; a malformed one leaves the command off the root List,
 - `@spout.keywords` declarations that are repeated, or in a command without `@spout.root`,
 - `@spout.item` declarations that are malformed, repeat a kind or a column, or leave out `title`,
 - argument columns that no action of their kind uses, which usually means a misspelt field name,
-- `@spout.action` declarations that are malformed, name an undeclared kind, use an unknown flag, or use a column their kind does not declare,
+- `@spout.action` declarations that are malformed, name an undeclared kind, use an unknown flag, use `--confirm` without a question or more than once, or use a column their kind does not declare,
 - `list` commands that declare no kinds, and commands of any other output that declare some,
 - any command an action runs that is not installed.
 
@@ -227,7 +227,7 @@ In the CLI, `hud` is an exit because the macOS app will run the CLI in a termina
 - Spout keeps a navigation stack. The first view is the root List: an Item for every `@spout.root` command, with the title its `@spout.root` declares, the keywords its `@spout.keywords` declares, and one action, Open or Run. A root command that is final runs straight from it, as Raycast runs commands from root search: `example/lock-screen` locks the screen on Enter.
 - Running an action whose command prints Items, or shows a Detail, pushes the result. The Item's title is added to the breadcrumb.
 - **Esc** pops back to the previous view and shows it exactly as it was: the same search text, cursor and scroll position. Spout does not re-run the previous command, because nothing has happened since it ran.
-- After a `toast` command, Spout does re-run the List the action was run from, because the action has probably changed it. The search text stays. The cursor stays on the same Item, found by its kind and argument columns; if that Item is gone, the cursor stays at the same position.
+- After a `toast` command, Spout does re-run the List the action was run from, because the action has probably changed it. The search text stays. The cursor stays on the same Item, found by its kind and argument columns, or else by its title and subtitle, because the action may have changed its kind, as installing a command does in the Store. If neither finds it, the cursor stays at the same position.
 - **Esc** on the root List exits Spout with status 130.
 - **Ctrl-C** exits Spout with status 130 from any view.
 
@@ -299,7 +299,7 @@ How the image is drawn depends on the terminal:
 
 ### Alert
 
-Shown over the List before an action marked `--confirm` runs, whether from the List or the ActionPanel, and on the root List before a `@spout.root --confirm` command runs. Its question is the action's title, such as "Force quit sleep?", or on the root List the command's title, such as "Empty Trash?". It is followed by "↵ confirm · esc cancel". Enter runs the action; Esc goes back to the List.
+Shown over the List before an action marked `--confirm` runs, whether from the List or the ActionPanel, and on the root List before a `@spout.root --confirm` command runs. It asks the question `--confirm` declares, such as "Force quit sleep? Unsaved changes are lost.", above two keys: Enter, named by the action's title, such as "↵ Force quit sleep", and "esc Cancel". On the root List, Enter is named Open or Run, the root Item's action. Enter runs the action; Esc goes back to the List.
 
 ### Toast
 
@@ -356,36 +356,35 @@ root<TAB>jane/gh-repo
 
 - An `owner` line locks an owner at a commit and records the numeric ID of its repository. Spout refuses to install or update from a repository whose ID has changed, as it would after the account was deleted and its name taken by someone else.
 - A `root` line is a root command you installed.
-- An owner with an `owner` line is approved: installing more of its commands, or updating it, asks nothing. When its last command is uninstalled, its line is removed, and installing from it again asks again (see *Review*).
+- An owner with an `owner` line is allowed: installing more of its commands, or updating it, asks nothing. When its last command is uninstalled, its line is removed, and installing from it again asks again (see *Allowing owners*).
 - The file can be edited by hand. A `root` line added by hand is a missing command, which the Store installs with the others.
 
 At startup Spout compares the lockfile with the installed commands, without using the network. When the lockfile lists commands that are not installed, as on a new machine, Spout warns on the root List, and the Store offers to install them.
 
 ### The Store
 
-The Store is the built-in root command `spout/store`, titled "Store", with the keywords `install update uninstall commands`. It is a List, and it fetches the index each time it opens (see *The index*). Its Items, in order:
+The Store is the built-in root command `spout/store`, titled "Store", with the keywords `install update uninstall commands`. It is a List. Each time it opens, it fetches the index (see *The index*) and reads the head of every installed owner's repository, so an update shows as soon as it is pushed. Its Items, in order:
 
 | Item | Listed when | Actions |
 |---|---|---|
 | Install N missing commands | The lockfile lists commands that are not installed. | Install |
-| Update N owners | The index has a newer head for an installed owner. | Review updates |
-| An installed root command | It is in the lockfile, so these are listed even offline. | Update, Uninstall, Open on GitHub, Copy name |
-| Any other root command | It is in the index. | Install, Open on GitHub, Copy name |
+| Update N commands | An installed owner's repository has a newer head. | Update |
+| A root command that is not installed | It is in the index. | Install, Open on GitHub, Copy name |
+| An installed root command | It is in the lockfile, so these are listed even offline. | Uninstall, Open on GitHub, then Update and View changes on GitHub when it has an update, and Copy name |
 
-- A command's Item has its `@spout.root` title. Its subtitle is `owner/command`, which is also matched, with its `@spout.keywords`. Its accessories are `installed` or `update available` once it is installed, and its repository's stars otherwise. Its detail is its `README.md`, whose images show as their alt text, because Spout has none of the files they point to.
-- When the index cannot be fetched, one Item, with no actions, says so in place of the commands it lists.
-- Install and Uninstall are `toast` actions, except that Install first opens a review List when it brings in code from an owner you have not approved (see *Review*). Update and Review updates open a review List.
-- After an install, update or uninstall, Spout loads the commands again, so the root List has the change at once, and the List the action ran from runs again under the Toast, such as "Installed Gh Repo, now on the root List".
-- Uninstall does not ask first, because installing again undoes it.
+- A command's Item has its `@spout.root` title. Its subtitle is `owner/command`, which is also matched, with its `@spout.keywords`. Its accessories are `installed` or `update available` once it is installed, and its repository's stars otherwise. `installed` and `update` are matched too, so typing them lists those commands. Its detail is its `README.md`, whose images show as their alt text, because Spout has none of the files they point to.
+- Commands are in the index's order, by stars, and keep their place when they are installed or uninstalled. Installed commands the index does not list come after them. So Enter and Ctrl-Enter act on every installed command alike, and the cursor stays on a command once it is installed.
+- When the index cannot be fetched, the installed commands are listed, and one Item, with no actions, says so.
+- Install, Update and Uninstall are `toast` actions. Spout loads the commands again, so the root List has the change at once, and the Store runs again under the Toast, such as "Installed Gh Repo".
+- Uninstall asks first, as "Uninstall Gh Repo?". Install and Update ask only when they bring in code from an owner you have not allowed (see *Allowing owners*).
+- Update takes an owner to the head of its repository, so it updates every installed command of that owner. A root command that is gone from the head is uninstalled, and the Toast says so. Nothing is updated until you ask, and Spout never checks for updates at startup.
 
-### Review
+### Allowing owners
 
-Spout shows a review List before it installs code from an owner you have not approved, and before every update. Its first Item says what will happen, such as "Install 4 commands" or "Update 2 owners", and Enter on it does it; Esc cancels. One Item follows for each command or owner involved:
+Installed commands run as you, and nobody reviews them, so Spout asks before it installs code from an owner you have not allowed yet, such as "Allow commands from jane?". Allowing is per owner and recorded in the lockfile, so installing more of an owner's commands, or updating them, asks nothing.
 
-- An owner you have not approved is marked as a new author. Installing or updating approves it.
-- An updated owner shows its old and new commits as an accessory, such as `4f1c2e1 → 9ab03d7`, and its action opens the comparison on GitHub.
-
-An update applies the commits its review List showed, and stops if an owner's head has moved since, so that you review again. A root command that is gone from its owner's head is uninstalled, and the Toast says so. Once done, the review List shows an Item saying that nothing is left to do. Nothing is updated until you ask, and Spout never checks for updates at startup.
+- The Store learns from the index which owners a command brings in, because the index lists every command a root command reaches. An update can bring in an owner too, when a command's new version runs another owner's command, and Update then asks the same way.
+- The index can be a day behind. An Install or Update that turns out to need an owner the Store did not ask about stops and says so, rather than install that owner's code.
 
 ### The index
 

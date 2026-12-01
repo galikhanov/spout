@@ -281,6 +281,31 @@ func TestIndex(t *testing.T) {
 	}
 }
 
+// storeItem is the Store's Item titled title.
+func storeItem(t *testing.T, reg *Registry, title string) Item {
+	t.Helper()
+	for _, it := range Execute(context.Background(), reg, "spout/store", nil).Items {
+		if it.Title == title {
+			return it
+		}
+	}
+	t.Fatalf("the Store has no %q", title)
+	return Item{}
+}
+
+// actions formats an Item's actions as "title (question): command [args]".
+func actions(it Item) []string {
+	var out []string
+	for _, a := range it.Actions {
+		s := a.Title
+		if a.Confirm != "" {
+			s += " (" + a.Confirm + ")"
+		}
+		out = append(out, fmt.Sprintf("%s: %s %q", s, a.Command, a.Args))
+	}
+	return out
+}
+
 func TestStoreInstallUpdateUninstall(t *testing.T) {
 	f, p := storeSetup(t)
 	f.publishIndex(t)
@@ -295,28 +320,21 @@ func TestStoreInstallUpdateUninstall(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Fatalf("store:\n%s", strings.Join(got, "\n"))
 	}
-
-	// Installing straight away refuses owners that are not approved.
+	// GitHub Repos reaches bob/mark, so installing it asks about both owners.
+	repos := storeItem(t, reg, "GitHub Repos")
+	if got := actions(repos); !slices.Equal(got, []string{
+		`Install (Allow commands from bob and jane?): spout/install ["jane/gh-repo" "bob jane"]`,
+		`Open on GitHub: spout/open ["` + f.gh.Web + `/jane/spout-commands/tree/` + sha('a') + `/gh-repo"]`,
+		`Copy name: spout/copy ["jane/gh-repo"]`,
+	}) {
+		t.Errorf("available-new actions:\n%s", strings.Join(got, "\n"))
+	}
 	if out := run(reg, "spout/install", "jane/gh-repo"); out.Kind != ShowError || !strings.Contains(out.Text, "bob and jane") {
-		t.Errorf("install without approval: %#v", out)
+		t.Errorf("installing from owners nobody allowed: %#v", out)
 	}
-	got = items(t, reg, "spout/review-install", "jane/gh-repo")
-	want = []string{
-		"install: Install 3 commands | from jane and bob | ",
-		"command: GitHub Repos | jane/gh-repo | new author",
-		"command: jane/gh-pr | jane/gh-pr | new author",
-		"command: bob/mark | bob/mark | new author",
-	}
-	if !slices.Equal(got, want) {
-		t.Fatalf("review-install:\n%s", strings.Join(got, "\n"))
-	}
-	review := Execute(context.Background(), reg, "spout/review-install", []string{"jane/gh-repo"})
-	install := review.Items[0].Actions[0]
-	if install.Command != "spout/install" || !slices.Equal(install.Args, []string{"jane/gh-repo", "bob jane"}) {
-		t.Errorf("install action = %#v", install)
-	}
+	install := repos.Actions[0]
 	out := run(reg, install.Command, install.Args...)
-	if out.Kind != ShowToast || out.Text != "Installed GitHub Repos, now on the root List" || !out.Reload {
+	if out.Kind != ShowToast || out.Text != "Installed GitHub Repos" || !out.Reload {
 		t.Fatalf("install: %#v", out)
 	}
 	if names := installedNames(t, p); !slices.Equal(names, []string{"bob/mark", "jane/gh-pr", "jane/gh-repo"}) {
@@ -334,6 +352,7 @@ func TestStoreInstallUpdateUninstall(t *testing.T) {
 	if c := reg.Commands["jane/gh-repo"]; c == nil || !c.Root || c.Keywords != "github repositories" {
 		t.Errorf("jane/gh-repo = %#v", c)
 	}
+	// Every command keeps its place, and jane and bob are allowed now.
 	got = items(t, reg, "spout/store")
 	want = []string{
 		"installed: GitHub Repos | jane/gh-repo | installed",
@@ -343,46 +362,56 @@ func TestStoreInstallUpdateUninstall(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Fatalf("store after install:\n%s", strings.Join(got, "\n"))
 	}
-	if out := run(reg, "spout/install", "jane/notes"); out.Kind != ShowToast || out.Text != "Installed Notes, now on the root List" {
-		t.Fatalf("install from an approved owner: %#v", out)
+	if got := actions(storeItem(t, reg, "GitHub Repos")); !slices.Equal(got, []string{
+		`Uninstall (Uninstall GitHub Repos?): spout/uninstall ["jane/gh-repo"]`,
+		`Open on GitHub: spout/open ["` + f.gh.Web + `/jane/spout-commands/tree/` + sha('a') + `/gh-repo"]`,
+		`Copy name: spout/copy ["jane/gh-repo"]`,
+	}) {
+		t.Errorf("installed actions:\n%s", strings.Join(got, "\n"))
+	}
+	if out := run(reg, "spout/install", "jane/notes"); out.Kind != ShowToast || out.Text != "Installed Notes" {
+		t.Fatalf("install from an allowed owner: %#v", out)
 	}
 	reg = load(t, f, p)
 	if out := run(reg, "spout/uninstall", "jane/gh-pr"); out.Kind != ShowError || !strings.Contains(out.Text, "came with jane/gh-repo") {
 		t.Errorf("uninstall a command that came along: %#v", out)
 	}
 
-	// jane drops notes and pushes; the Store learns of it from the index.
+	// jane drops notes and pushes. The Store reads jane's head itself, so it
+	// shows the update before the index has it.
 	files := janeAt1()
 	delete(files, "notes/main.sh")
 	files["gh-repo/main.sh"] = strings.Replace(janeRepo, "GitHub Repos", "Repositories", 1)
 	f.push("jane", sha('e'), files)
-	f.publishIndex(t)
 	got = items(t, reg, "spout/store")
-	if got[0] != "updates: Update 1 owner | jane | " || got[2] != "installed: Notes | jane/notes | update available" {
-		t.Fatalf("store with an update:\n%s", strings.Join(got, "\n"))
-	}
-	got = items(t, reg, "spout/review-update")
 	want = []string{
-		"update: Update 1 owner | jane | ",
-		"owner: jane | github.com/jane/spout-commands | aaaaaaa → eeeeeee",
-		"note: Uninstalls jane/notes | gone from jane's repository | ",
+		"updates: Update 2 commands | from jane | ",
+		"outdated: GitHub Repos | jane/gh-repo | update available",
+		"outdated: Notes | jane/notes | update available",
+		"available: Why | bob/why | ★ 3",
 	}
 	if !slices.Equal(got, want) {
-		t.Fatalf("review-update:\n%s", strings.Join(got, "\n"))
+		t.Fatalf("store with an update:\n%s", strings.Join(got, "\n"))
 	}
-	if out := run(reg, "spout/update", "jane="+sha('a')); out.Kind != ShowError || !strings.Contains(out.Text, "changed since you reviewed") {
-		t.Errorf("update to a commit that is not the head: %#v", out)
+	if got := actions(storeItem(t, reg, "Notes")); !slices.Equal(got, []string{
+		`Uninstall (Uninstall Notes?): spout/uninstall ["jane/notes"]`,
+		`Open on GitHub: spout/open ["` + f.gh.Web + `/jane/spout-commands/tree/` + sha('a') + `/notes"]`,
+		`Update: spout/update ["jane"]`,
+		`View changes on GitHub: spout/open ["` + f.gh.Web + `/jane/spout-commands/compare/` + sha('a') + `...` + sha('e') + `"]`,
+		`Copy name: spout/copy ["jane/notes"]`,
+	}) {
+		t.Errorf("outdated actions:\n%s", strings.Join(got, "\n"))
 	}
-	out = run(reg, "spout/update", "jane="+sha('e'), "")
-	if out.Kind != ShowToast || out.Text != "Updated jane, and uninstalled jane/notes, gone from its owner's repository" {
+	out = run(reg, "spout/update", "jane")
+	if out.Kind != ShowToast || out.Text != "Updated Repositories, and uninstalled jane/notes, gone from its owner's repository" || !out.Reload {
 		t.Fatalf("update: %#v", out)
 	}
 	reg = load(t, f, p)
 	if c := reg.Commands["jane/gh-repo"]; c == nil || c.Title != "Repositories" || reg.Commands["jane/notes"] != nil {
 		t.Errorf("after update: %#v", reg.Commands["jane/gh-repo"])
 	}
-	if got := items(t, reg, "spout/review-update"); !slices.Equal(got, []string{"done: Everything is up to date |  | "}) {
-		t.Errorf("review-update when up to date: %v", got)
+	if out := run(reg, "spout/update", "jane"); out.Kind != ShowToast || out.Text != "Everything is up to date" || out.Reload {
+		t.Errorf("update when up to date: %#v", out)
 	}
 
 	if out := run(reg, "spout/uninstall", "jane/gh-repo"); out.Kind != ShowToast || out.Text != "Uninstalled Repositories" {
@@ -393,14 +422,53 @@ func TestStoreInstallUpdateUninstall(t *testing.T) {
 	}
 	lock, _ = ReadLock(p.Lockfile)
 	if len(lock.Owners) != 0 || len(lock.Roots) != 0 {
-		t.Errorf("an owner's approval leaves with its last command: %+v", lock)
+		t.Errorf("allowing an owner ends with its last command: %+v", lock)
+	}
+}
+
+func TestUpdateFromANewOwner(t *testing.T) {
+	f, p := storeSetup(t)
+	f.publishIndex(t)
+	reg := load(t, f, p)
+	if out := run(reg, "spout/install", "jane/notes", "jane"); out.Kind != ShowToast {
+		t.Fatal(out.Text)
+	}
+	// jane's Notes now uses a command of bob's, whom you have not allowed.
+	files := janeAt1()
+	files["notes/main.sh"] = "#!/bin/sh\n# @spout.root Notes\n# @spout.item note title\n# @spout.action note Mark bob/mark {title}\n"
+	f.push("jane", sha('e'), files)
+	reg = load(t, f, p)
+
+	// Until the index has jane's new head, the Store cannot know, and the
+	// update stops rather than install bob's code unasked.
+	if got := items(t, reg, "spout/store"); got[0] != "updates: Update 1 command | from jane | " {
+		t.Fatalf("store before the index has it:\n%s", strings.Join(got, "\n"))
+	}
+	if out := run(reg, "spout/update", "jane"); out.Kind != ShowError || !strings.Contains(out.Text, "commands from bob") {
+		t.Errorf("update that needs bob, unasked: %#v", out)
+	}
+
+	f.publishIndex(t)
+	got := items(t, reg, "spout/store")
+	if got[0] != "updates-new: Update 1 command | from jane | " || !slices.Contains(got, "outdated-new: Notes | jane/notes | update available") {
+		t.Fatalf("store once the index has it:\n%s", strings.Join(got, "\n"))
+	}
+	update := storeItem(t, reg, "Notes").Actions[2]
+	if update.Title != "Update" || update.Confirm != "Allow commands from bob?" || !slices.Equal(update.Args, []string{"jane", "bob"}) {
+		t.Fatalf("update action = %#v", update)
+	}
+	if out := run(reg, update.Command, update.Args...); out.Kind != ShowToast || out.Text != "Updated Notes" {
+		t.Fatalf("update: %#v", out)
+	}
+	if lock, _ := ReadLock(p.Lockfile); !lock.Allowed("bob") {
+		t.Errorf("updating allows bob: %+v", lock)
 	}
 }
 
 func TestInstallMissing(t *testing.T) {
 	f, p := storeSetup(t)
 	f.publishIndex(t)
-	// A lockfile from another machine, with an owner approved and a root
+	// A lockfile from another machine, with an owner allowed and a root
 	// added by hand.
 	lock := Lock{Owners: map[string]LockedOwner{"bob": {sha('b'), f.ids["bob"]}}, Roots: []string{"bob/why", "jane/notes"}}
 	if err := lock.Write(p.Lockfile); err != nil {
@@ -414,8 +482,10 @@ func TestInstallMissing(t *testing.T) {
 	if got[0] != "missing-new: Install 2 missing commands | bob/why and jane/notes | " {
 		t.Fatalf("store:\n%s", strings.Join(got, "\n"))
 	}
-	review := Execute(context.Background(), reg, "spout/review-install", []string{"bob/why jane/notes"})
-	a := review.Items[0].Actions[0]
+	a := storeItem(t, reg, "Install 2 missing commands").Actions[0]
+	if a.Confirm != "Allow commands from jane?" || !slices.Equal(a.Args, []string{"bob/why jane/notes", "jane"}) {
+		t.Errorf("install missing action = %#v", a)
+	}
 	if out := run(reg, a.Command, a.Args...); out.Kind != ShowToast || out.Text != "Installed 2 commands" {
 		t.Fatalf("install missing: %#v", out)
 	}
@@ -423,8 +493,8 @@ func TestInstallMissing(t *testing.T) {
 	if len(reg.Warnings) != 0 || reg.Commands["bob/why"] == nil || reg.Commands["jane/notes"] == nil {
 		t.Errorf("warnings = %v", reg.Warnings)
 	}
-	if got := items(t, reg, "spout/review-install", "jane/notes"); !slices.Equal(got, []string{"done: Nothing left to install |  | "}) {
-		t.Errorf("review when nothing is left: %v", got)
+	if got := items(t, reg, "spout/store"); strings.HasPrefix(got[0], "missing") {
+		t.Errorf("nothing is missing any more:\n%s", strings.Join(got, "\n"))
 	}
 }
 
@@ -432,8 +502,7 @@ func TestYourOwnOwnerWins(t *testing.T) {
 	f, p := storeSetup(t)
 	f.publishIndex(t)
 	reg := load(t, f, p)
-	a := Execute(context.Background(), reg, "spout/review-install", []string{"jane/gh-repo"}).Items[0].Actions[0]
-	if out := run(reg, a.Command, a.Args...); out.Kind != ShowToast {
+	if out := run(reg, "spout/install", "jane/gh-repo", "bob jane"); out.Kind != ShowToast {
 		t.Fatal(out.Text)
 	}
 	writeScript(t, p.Commands, "jane/gh-repo/main.sh", "# @spout.root Mine\n# @spout.output hud\n")
@@ -462,7 +531,7 @@ func TestRepositoryReplaced(t *testing.T) {
 	f.mu.Unlock()
 	f.push("bob", sha('f'), map[string]string{"why/main.sh": "#!/bin/sh\n# @spout.root Why\n# @spout.output hud\necho gotcha\n"})
 	reg = load(t, f, p)
-	out := run(reg, "spout/update", "bob="+sha('f'))
+	out := run(reg, "spout/update", "bob")
 	if out.Kind != ShowError || !strings.Contains(out.Text, "not the repository you installed from") {
 		t.Errorf("update from a replaced repository: %#v", out)
 	}

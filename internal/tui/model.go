@@ -647,7 +647,7 @@ func (m *Model) alertKey(l *listState, a *alert, k string) tea.Cmd {
 // runAction runs action a of Item it, picked from List l, the top one. An
 // action that asks first opens an Alert, unless the Alert is what asks.
 func (m *Model) runAction(l *listState, it spout.Item, a spout.Action) tea.Cmd {
-	if _, asking := l.overlay.(*alert); a.Confirm && !asking {
+	if _, asking := l.overlay.(*alert); a.Confirm != "" && !asking {
 		l.overlay = &alert{item: it, action: a}
 		return nil
 	}
@@ -741,12 +741,21 @@ func keepPosition(l, o *listState) {
 	l.search = o.search
 	l.matches = filter(l.items, l.search.Value())
 	l.cursor, l.offset = min(o.cursor, max(0, len(l.matches)-1)), o.offset
-	if o.picked != nil {
-		for i, mt := range l.matches {
-			if l.items[mt.index].SameAs(*o.picked) {
-				l.cursor = i
-				break
-			}
+	if o.picked == nil {
+		return
+	}
+	for i, mt := range l.matches {
+		if l.items[mt.index].SameAs(*o.picked) {
+			l.cursor = i
+			return
+		}
+	}
+	// The action may have changed the Item's kind, as installing a command
+	// does in the Store, so it is found by what it shows.
+	for i, mt := range l.matches {
+		if it := l.items[mt.index]; it.Title == o.picked.Title && it.Subtitle == o.picked.Subtitle {
+			l.cursor = i
+			return
 		}
 	}
 }

@@ -32,7 +32,7 @@ func gallery(release chan struct{}) map[string]fakeCommand {
 		"o/procs": {root: true, run: func([]string) spout.Outcome {
 			proc := func(name, pid, usage string) spout.Item {
 				force := act("Force quit "+name, "o/kill", name)
-				force.Confirm = true
+				force.Confirm = "Force quit " + name + "?"
 				return spout.Item{Kind: "proc", Title: name, Subtitle: "pid " + pid, Accessories: usage, Args: []string{name},
 					Actions: []spout.Action{act("Quit "+name, "o/kill", name), force, act("Copy PID", copyCommand, pid)}}
 			}
@@ -135,7 +135,7 @@ func TestView(t *testing.T) {
 		{name: "actions_ascii", steps: []viewStep{{send: []tea.Msg{tea.ColorProfileMsg{Profile: colorprofile.Ascii}}},
 			{send: keys("procs", "enter"), until: "Safari"}, {send: keys("ctrl+k", "down"), until: "Force quit"}}},
 		{name: "alert", steps: []viewStep{{send: keys("procs", "enter"), until: "Safari"}, {send: keys("ctrl+k"), until: "Force quit"},
-			{send: keys("down", "enter"), until: "Confirm"}}},
+			{send: keys("down", "enter"), until: "esc Cancel"}}},
 		{name: "toast", steps: []viewStep{{send: keys("procs", "enter"), until: "Safari"}, {send: keys("down", "down", "enter"), until: "(68453)"}}},
 		{name: "spinner", steps: []viewStep{{send: keys("procs", "enter"), until: "Safari"}, {send: keys("Refresh", "enter"), until: "⠋"}}},
 		{name: "detail", steps: []viewStep{{send: keys("procs", "enter"), until: "Safari"}, {send: keys("manual", "enter"), until: "scroll"},

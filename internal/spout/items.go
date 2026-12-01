@@ -27,13 +27,13 @@ type Item struct {
 	Actions []Action
 }
 
-// Action is one thing an Item can do: run Command with Args. Confirm asks
-// first, with an Alert titled Title.
+// Action is one thing an Item can do: run Command with Args. When Confirm is
+// set, an Alert asks it first.
 type Action struct {
 	Title   string
 	Command string
 	Args    []string
-	Confirm bool
+	Confirm string
 }
 
 // SameAs reports whether it and o are of the same kind with the same
@@ -83,12 +83,17 @@ type ActionSpec struct {
 	Title   template
 	Command string
 	Args    []template
-	Confirm bool
+	// Confirm is the question of the action's Alert, or nil when it runs
+	// straight away.
+	Confirm *template
 }
 
 // columns are the names of the columns the action's templates use.
 func (a ActionSpec) columns() []string {
 	out := a.Title.columns()
+	if a.Confirm != nil {
+		out = append(out, a.Confirm.columns()...)
+	}
 	for _, t := range a.Args {
 		out = append(out, t.columns()...)
 	}
@@ -99,7 +104,14 @@ func (a ActionSpec) columns() []string {
 // columns hold values.
 func (a ActionSpec) fill(spec ItemSpec, values []string) Action {
 	value := func(column string) string { return values[slices.Index(spec.Columns, column)] }
-	act := Action{Title: plainField(a.Title.render(value)), Command: a.Command, Confirm: a.Confirm}
+	act := Action{Title: plainField(a.Title.render(value)), Command: a.Command}
+	if a.Confirm != nil {
+		// An action marked --confirm always asks, even when its question's
+		// columns are empty.
+		if act.Confirm = plainField(a.Confirm.render(value)); act.Confirm == "" {
+			act.Confirm = act.Title + "?"
+		}
+	}
 	for _, t := range a.Args {
 		act.Args = append(act.Args, t.render(value))
 	}

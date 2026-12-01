@@ -80,12 +80,12 @@ func (in *installer) source(ctx context.Context, owner, commit string) (*source,
 	if s := in.sources[owner]; s != nil {
 		return s, nil
 	}
-	locked, approved := in.lock.Owners[owner]
-	if commit == "" && approved {
+	locked, allowed := in.lock.Owners[owner]
+	if commit == "" && allowed {
 		commit = locked.Commit
 	}
 	s := &source{owner: owner, commit: commit}
-	if approved && commit == locked.Commit {
+	if allowed && commit == locked.Commit {
 		s.reg, s.repoID = in.installed, locked.RepoID
 	} else if err := in.download(ctx, s); err != nil {
 		return nil, err
@@ -150,7 +150,7 @@ type plan struct {
 	roots    []string
 	commands []string
 	sources  map[string]*source
-	// newOwners are owners of commands that are not approved yet.
+	// newOwners are owners of commands that are not allowed yet.
 	newOwners []string
 	// added are the commands that are not installed now.
 	added []string
@@ -203,7 +203,7 @@ func (in *installer) plan(ctx context.Context, roots []string, commits map[strin
 		}
 	}
 	for o := range p.sources {
-		if !in.lock.Approved(o) {
+		if !in.lock.Allowed(o) {
 			p.newOwners = append(p.newOwners, o)
 		}
 	}
@@ -227,12 +227,12 @@ func (p *plan) title(name string) string {
 	return name
 }
 
-// unapproved are the owners p installs code from that are neither approved
-// nor in approve.
-func (p *plan) unapproved(approve []string) []string {
+// notAllowed are the owners p installs code from that are neither allowed
+// already nor in allow.
+func (p *plan) notAllowed(allow []string) []string {
 	var out []string
 	for _, o := range p.newOwners {
-		if !slices.Contains(approve, o) {
+		if !slices.Contains(allow, o) {
 			out = append(out, o)
 		}
 	}
@@ -241,7 +241,7 @@ func (p *plan) unapproved(approve []string) []string {
 
 // apply makes the installed commands exactly p's. It builds the next
 // installed folder in the stage, swaps it with the current one, and then
-// writes the lockfile, which approves every owner in p.
+// writes the lockfile, which allows every owner in p.
 func (in *installer) apply(p *plan) error {
 	next := filepath.Join(in.stage, "installed")
 	if err := os.MkdirAll(next, 0o755); err != nil {

@@ -15,7 +15,7 @@ import (
 
 // Lock is the lockfile: the owners whose commands are installed, each locked
 // at one commit of its repository, and the root commands that were picked.
-// An owner in it is approved, so installing from it asks nothing.
+// An owner in it is allowed, so installing from it asks nothing.
 type Lock struct {
 	Owners map[string]LockedOwner
 	Roots  []string
@@ -93,8 +93,8 @@ func (l Lock) Write(path string) error {
 	return os.Rename(tmp, path)
 }
 
-// Approved reports whether owner's code may be installed without asking.
-func (l Lock) Approved(owner string) bool {
+// Allowed reports whether owner's code may be installed without asking.
+func (l Lock) Allowed(owner string) bool {
 	_, ok := l.Owners[owner]
 	return ok
 }

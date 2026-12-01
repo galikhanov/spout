@@ -40,7 +40,9 @@ type harness struct {
 
 // fakeCommand is a command of the test registry: its outcome for given args.
 type fakeCommand struct {
-	root, confirm bool
+	root bool
+	// confirm is the question a root command asks before it runs, if any.
+	confirm string
 	// title titles a root command, which is otherwise titled by its name.
 	title string
 	run   func(args []string) spout.Outcome
@@ -210,7 +212,7 @@ func processes(alive map[string]bool) map[string]fakeCommand {
 			for _, p := range []string{"alpha", "beta", "gamma", "delta"} {
 				if alive[p] {
 					force := act("Force quit "+p, "o/kill", p)
-					force.Confirm = true
+					force.Confirm = "Force quit " + p + "? Unsaved changes are lost."
 					items = append(items, item(p, []string{p}, act("Quit "+p, "o/kill", p), force, act("Info", detailCommand, "about "+p)))
 				}
 			}
@@ -346,8 +348,8 @@ func TestConfirm(t *testing.T) {
 	alive := allAlive()
 	h := newHarness(t, processes(alive))
 	h.press("enter", "ctrl+k", "down", "enter") // Force quit alpha from the panel
-	if !asking(h) || !strings.Contains(h.m.View().Content, "Force quit alpha?") {
-		t.Fatalf("want an Alert asking to force quit alpha:\n%s", h.m.View().Content)
+	if v := h.m.View().Content; !asking(h) || !strings.Contains(v, "Force quit alpha? Unsaved changes are lost.") || !strings.Contains(v, "↵ Force quit alpha") {
+		t.Fatalf("want an Alert asking its question, with Enter named by the action:\n%s", v)
 	}
 	h.press("esc")
 	if h.m.top().list.overlay != nil || !alive["alpha"] {
@@ -372,14 +374,15 @@ func TestConfirm(t *testing.T) {
 func TestConfirmRoot(t *testing.T) {
 	emptied := false
 	h := newHarness(t, map[string]fakeCommand{
-		"o/trash": {root: true, confirm: true, title: "Empty Trash", run: func([]string) spout.Outcome {
+		"o/trash": {root: true, confirm: "Empty the Trash?", title: "Empty Trash", run: func([]string) spout.Outcome {
 			emptied = true
 			return spout.Outcome{Kind: spout.ShowHUD, Text: "Trash emptied"}
 		}},
 	})
 	h.press("enter")
-	if !asking(h) || !strings.Contains(h.m.View().Content, "Empty Trash?") {
-		t.Fatalf("a --confirm root command asks first, with its title:\n%s", h.m.View().Content)
+	// This fake command is not final, so its root action is Open.
+	if v := h.m.View().Content; !asking(h) || !strings.Contains(v, "Empty the Trash?") || !strings.Contains(v, "↵ Open") {
+		t.Fatalf("a --confirm root command asks its question first, with Enter named by its action:\n%s", v)
 	}
 	h.press("esc")
 	if emptied || h.m.top().list.overlay != nil || h.quit {
@@ -834,7 +837,7 @@ func TestReloadAfterInstall(t *testing.T) {
 			return list(item("thing", nil, act("Install", "o/install")))
 		}},
 		"o/install": {run: func([]string) spout.Outcome {
-			return spout.Outcome{Kind: spout.ShowToast, Text: "Installed Thing, now on the root List", Reload: true}
+			return spout.Outcome{Kind: spout.ShowToast, Text: "Installed Thing", Reload: true}
 		}},
 	})
 	// The commands the registry loads again: the built-ins, and one that the
@@ -846,7 +849,7 @@ func TestReloadAfterInstall(t *testing.T) {
 	h.m.reg.Paths = spout.Paths{Commands: dir}
 
 	h.press("enter", "enter")
-	if h.m.toast != "Installed Thing, now on the root List" || h.breadcrumb() != "Spout › o/shop" {
+	if h.m.toast != "Installed Thing" || h.breadcrumb() != "Spout › o/shop" {
 		t.Fatalf("toast = %q, breadcrumb = %q", h.m.toast, h.breadcrumb())
 	}
 	var roots []string
@@ -855,5 +858,30 @@ func TestReloadAfterInstall(t *testing.T) {
 	}
 	if !slices.Equal(roots, []string{"Store", "Thing"}) {
 		t.Errorf("the root List is built again from the loaded commands: %v", roots)
+	}
+}
+
+func TestCursorFollowsAnItemWhoseKindChanged(t *testing.T) {
+	installed := false
+	h := newHarness(t, map[string]fakeCommand{
+		"o/shop": {root: true, run: func([]string) spout.Outcome {
+			thing := item("Thing", []string{"thing"}, act("Install", "o/install"))
+			var items []spout.Item
+			if installed {
+				thing.Kind = "installed"
+			} else {
+				items = append(items, item("Update all", nil))
+			}
+			return list(append(items, item("Other", []string{"other"}), thing, item("Last", []string{"last"}))...)
+		}},
+		"o/install": {run: func([]string) spout.Outcome {
+			installed = true
+			return spout.Outcome{Kind: spout.ShowToast, Text: "Installed Thing"}
+		}},
+	})
+	// Installing changes Thing's kind, and the Item above it goes away.
+	h.press("enter", "down", "down", "enter")
+	if h.m.toast != "Installed Thing" || h.selected() != "Thing" {
+		t.Errorf("the cursor stays on Thing, found by its title: selected %q, toast %q", h.selected(), h.m.toast)
 	}
 }

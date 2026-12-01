@@ -109,16 +109,16 @@ A command that exits with a non-zero status shows its stderr instead.
 
 ## Asking first
 
-`--confirm` shows an Alert before an action runs. Use it when the action cannot be undone, such as Force quit in a process list:
+`--confirm` asks a question in an Alert before an action runs. Use it when the action cannot be undone, such as Force quit in a process list:
 
 ```sh
-# @spout.action process --confirm "Force quit {title}" example/process-kill {pid} KILL {title}
+# @spout.action process --confirm "Force quit {title}? Unsaved changes are lost." "Force quit {title}" example/process-kill {pid} KILL {title}
 ```
 
-`@spout.root` takes the same flag, and its Alert asks with the command's title, as in an Empty Trash command:
+The question can use the same `{column}` placeholders as the title. `@spout.root` takes the same flag, as in an Empty Trash command:
 
 ```sh
-# @spout.root --confirm "Empty Trash"
+# @spout.root --confirm "Empty the Trash?" "Empty Trash"
 ```
 
 ## Showing details
@@ -160,7 +160,7 @@ You share commands from your own GitHub account, in a public repository named `s
 git clone https://github.com/<you>/spout-commands ~/.config/spout/commands/<you>
 ```
 
-Pushing to the default branch publishes your commands, and within a day the Store lists each of your root commands. There is nothing to submit. Installing one also installs every command its actions reach, other owners' included, and Spout asks before it installs code from an author someone has not installed from before.
+Pushing to the default branch publishes your commands, and within a day the Store lists each of your root commands. There is nothing to submit. Installing one also installs every command its actions reach, other owners' included, and Spout asks people before it installs code from an author they have not allowed yet.
 
 - A `README.md` in a command's folder is its description in the Store.
 - `@spout.keywords` help people find it in the Store, as on the root List.

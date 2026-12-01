@@ -60,7 +60,7 @@ func (m *Model) View() tea.View {
 	if t.list != nil {
 		switch o := t.list.overlay.(type) {
 		case *alert:
-			box := m.alertDialog(th, t, o)
+			box := m.alertDialog(th, o)
 			out = drawOver(out, m.height, box, (m.width-width(box))/2, (m.height-lipgloss.Height(box))/2)
 		case *actionPanel:
 			box := m.panelDialog(th, o)
@@ -109,14 +109,6 @@ func (m *Model) crumbs() []string {
 		out = append(out, m.clean(l.overlay.about().Title))
 	}
 	return out
-}
-
-// question turns an Alert's title, such as "Force quit sleep", into a question.
-func question(title string) string {
-	if strings.HasSuffix(title, "?") || strings.HasSuffix(title, ".") || strings.HasSuffix(title, "!") {
-		return title
-	}
-	return title + "?"
 }
 
 // searchBar draws the search bar of List l and returns the column of the
@@ -408,26 +400,22 @@ func (m *Model) detailView(th theme, d *detailState) []string {
 	return out
 }
 
-// alertDialog is the Alert: its question and the two keys, drawn on a raised
-// block, or in a border where the terminal cannot tint a background.
-func (m *Model) alertDialog(th theme, t *step, a *alert) string {
-	ask := a.action.Title
-	if t.command == "" {
-		// A root Item's one action is only Open or Run, so the Alert asks
-		// with the command's title, such as "Empty Trash".
-		ask = a.item.Title
-	}
-	q := m.clean(question(ask))
+// alertDialog is the Alert: its question and the two keys, the first named
+// by the action it runs, drawn on a raised block, or in a border where the
+// terminal cannot tint a background.
+func (m *Model) alertDialog(th theme, a *alert) string {
+	q := m.clean(a.action.Confirm)
 	raised := lipgloss.NewStyle()
 	if th.tint {
 		raised = raised.Background(th.selBg)
 	}
-	confirm := lipgloss.NewStyle().Background(th.danger).Foreground(th.onDanger).Bold(true).Render(" ↵ Confirm ")
+	label := " ↵ " + m.clean(a.action.Title) + " "
+	confirm := lipgloss.NewStyle().Background(th.danger).Foreground(th.onDanger).Bold(true).Render(label)
 	if !th.color {
-		confirm = lipgloss.NewStyle().Reverse(true).Bold(true).Render(" ↵ Confirm ")
+		confirm = lipgloss.NewStyle().Reverse(true).Bold(true).Render(label)
 	}
 	cancel := raised.Foreground(th.muted).Render("  esc Cancel")
-	inner := min(max(width(q)+2, 30), m.width-10)
+	inner := min(max(width(q)+2, width(confirm+cancel)+2, 30), m.width-10)
 	center := func(s string) string {
 		s = ansi.Truncate(s, inner, "…")
 		gap := inner - width(s)
@@ -608,9 +596,9 @@ func (m *Model) hints(t *step) [][2]string {
 	if t.detail != nil {
 		return [][2]string{{"↑↓", "scroll"}, {"↵", "close"}, back}
 	}
-	switch t.list.overlay.(type) {
+	switch o := t.list.overlay.(type) {
 	case *alert:
-		return [][2]string{{"↵", "confirm"}, {"esc", "cancel"}}
+		return [][2]string{{"↵", o.action.Title}, {"esc", "cancel"}}
 	case *actionPanel:
 		return [][2]string{{"↵", "run"}, {"esc", "close"}}
 	}

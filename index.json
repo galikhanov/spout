@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "generated": "2026-12-11T20:54:10.772909266Z",
+  "owners": [
+    {
+      "owner": "galikhanov",
+      "repoID": 1478030201,
+      "head": "8c9c1c084c56331c30ee993d8e022903b2a19876",
+      "stars": 0,
+      "commands": [
+        {
+          "name": "galikhanov/apps",
+          "title": "Applications"
+        },
+        {
+          "name": "galikhanov/eject-disks",
+          "title": "Eject All Disks"
+        },
+        {
+          "name": "galikhanov/emoji",
+          "title": "Search Emoji"
+        },
+        {
+          "name": "galikhanov/empty-trash",
+          "title": "Empty Trash"
+        },
+        {
+          "name": "galikhanov/lock-screen",
+          "title": "Lock Screen"
+        },
+        {
+          "name": "galikhanov/screenshots",
+          "title": "Search Screenshots",
+          "reaches": [
+            "galikhanov/screenshot-trash"
+          ]
+        },
+        {
+          "name": "galikhanov/sleep",
+          "title": "Sleep"
+        },
+        {
+          "name": "galikhanov/toggle-dark-mode",
+          "title": "Toggle Dark Mode"
+        },
+        {
+          "name": "galikhanov/toggle-hidden-files",
+          "title": "Toggle Hidden Files in Finder"
+        }
+      ]
+    }
+  ]
+}
